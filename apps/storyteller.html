@@ -1,0 +1,689 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StoryTeller</title>
+<!--
+  StoryTeller — watch a language model write one token at a time.
+
+  Runs a small causal language model entirely in the browser (transformers.js / ONNX Runtime Web).
+  On each step it shows the top-K next-token candidates with their softmax probabilities, then
+  draws a random number and picks one by weighted selection.
+
+  Serve it from a local web server so the browser can cache the model:
+      python3 -m http.server 8000      # then open http://localhost:8000/storyteller.html
+
+  URL parameters (all optional):
+      ?model=<hf-repo-id>&dtype=<q8|uint8|int8|fp32|...>   preselect a model
+      ?local=<path/>        load models from a local directory (offline use); the model must be at
+                            <path>/<repo-id>/ with config.json, tokenizer files and onnx/model_<dtype>.onnx
+      ?prompt=...&k=5&temp=1&seed=12345
+-->
+<style>
+:root {
+  --bg: #f7f3ec; --panel: #fffdf9; --ink: #211e1a; --muted: #7b7469; --faint: #b3ab9f;
+  --line: #e4ddd1; --accent: #b4431b; --accent-ink: #fff; --focus: #2f6f8f;
+  --prompt-ink: #8f877b; --surprise: #e8743b; --other: #cfc8bc;
+  --c0:#2f6f8f; --c1:#b4431b; --c2:#5f8a3a; --c3:#8a5a9e; --c4:#c08a1e;
+  --c5:#3a8a86; --c6:#a8485e; --c7:#5b6bb0; --c8:#7d6a4f; --c9:#4f7d5c;
+  --story-size: 26px;
+  --shadow: 0 1px 2px rgba(60,40,20,.06), 0 4px 16px rgba(60,40,20,.05);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg:#191714; --panel:#221f1b; --ink:#eee8de; --muted:#a59d90; --faint:#6d665c;
+    --line:#38332c; --accent:#e0703f; --accent-ink:#1a1310; --focus:#6fb2d2;
+    --prompt-ink:#958c7f; --surprise:#f08a50; --other:#4a443b;
+    --c0:#6fb2d2; --c1:#e0703f; --c2:#93bf66; --c3:#bb8ccf; --c4:#e0b04a;
+    --c5:#6cc0bb; --c6:#d97a90; --c7:#8f9ce0; --c8:#b39d7d; --c9:#86b892;
+    --shadow: none;
+  }
+}
+:root[data-theme="dark"] {
+  --bg:#191714; --panel:#221f1b; --ink:#eee8de; --muted:#a59d90; --faint:#6d665c;
+  --line:#38332c; --accent:#e0703f; --accent-ink:#1a1310; --focus:#6fb2d2;
+  --prompt-ink:#958c7f; --surprise:#f08a50; --other:#4a443b;
+  --c0:#6fb2d2; --c1:#e0703f; --c2:#93bf66; --c3:#bb8ccf; --c4:#e0b04a;
+  --c5:#6cc0bb; --c6:#d97a90; --c7:#8f9ce0; --c8:#b39d7d; --c9:#86b892;
+  --shadow: none;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); }
+body { font: 15px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+button, input, select, textarea { font: inherit; color: inherit; }
+.mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; }
+
+header { display: flex; align-items: baseline; gap: 16px; padding: 18px 24px 8px; flex-wrap: wrap; }
+header h1 { margin: 0; font: 600 26px/1.1 Georgia, "Iowan Old Style", "Palatino Linotype", serif; letter-spacing: .2px; }
+header .sub { color: var(--muted); }
+#status { margin-left: auto; color: var(--muted); font-size: 13px; display: flex; align-items: center; gap: 10px; }
+#progress { width: 140px; height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; display: none; }
+#progress > i { display: block; height: 100%; width: 0; background: var(--focus); transition: width .2s; }
+
+.controls { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: end; padding: 8px 24px 14px; }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field > span { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
+.field output { color: var(--ink); text-transform: none; letter-spacing: 0; font-weight: 600; }
+#prompt { width: min(420px, 90vw); padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+select, input[type=number], input[type=text] { padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+input[type=number] { width: 80px; }
+input[type=range] { width: 130px; accent-color: var(--focus); }
+.btns { display: flex; gap: 8px; }
+button { padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--faint); }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+button:disabled { opacity: .45; cursor: default; }
+details.more { padding: 0 24px 10px; }
+details.more summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+details.more .controls { padding: 10px 0 4px; }
+label.check { display: flex; gap: 6px; align-items: center; font-size: 14px; }
+
+main { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 18px; padding: 0 24px 24px; }
+@media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+@media (max-width: 600px) { .row { grid-template-columns: 18px minmax(56px, 7em) 1fr 86px; gap: 6px; } header, .controls, details.more, main, .keys { padding-left: 16px; padding-right: 16px; } }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 18px 20px; min-width: 0; }
+.panel h2 { margin: 0 0 12px; font-size: 12px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); font-weight: 600; display: flex; gap: 10px; align-items: baseline; }
+.panel h2 .right { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
+
+#story { font: var(--story-size)/1.6 Georgia, "Iowan Old Style", "Palatino Linotype", serif; white-space: pre-wrap; word-wrap: break-word; min-height: 8em; }
+#story .p { color: var(--prompt-ink); }
+#story .t { border-radius: 4px; cursor: pointer; box-shadow: inset 0 -1px 0 var(--line); transition: outline-color .15s; outline: 2px solid transparent; outline-offset: 0; }
+#story .t:hover { outline-color: var(--faint); }
+#story .t.sel { outline-color: var(--focus); }
+#story .t.new { animation: pop .5s ease-out; }
+#story .caret { display: inline-block; width: .5em; height: 1em; vertical-align: -.12em; background: var(--focus); opacity: .7; margin-left: 2px; animation: blink 1s steps(2) infinite; }
+#story .end { color: var(--muted); font: italic 16px/1 ui-sans-serif, system-ui, sans-serif; }
+@keyframes blink { 50% { opacity: 0; } }
+@keyframes pop { from { background: var(--focus); color: var(--panel); } }
+.legend { margin-top: 14px; font-size: 12px; color: var(--muted); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.legend .ramp { width: 120px; height: 10px; border-radius: 3px; background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--surprise) 75%, transparent)); border: 1px solid var(--line); }
+
+#ctx { font-size: 14px; color: var(--muted); margin-bottom: 12px; white-space: pre-wrap; }
+#ctx b { color: var(--ink); font-weight: 600; }
+.rows { display: flex; flex-direction: column; gap: 6px; }
+.row { display: grid; grid-template-columns: 22px minmax(80px, 10em) 1fr 118px; gap: 10px; align-items: center; padding: 4px 6px; border-radius: 8px; border: 1px solid transparent; cursor: pointer; }
+.row:hover { border-color: var(--line); }
+.row.win { border-color: var(--accent); background: color-mix(in oklab, var(--accent) 8%, transparent); }
+.row.other { cursor: default; color: var(--muted); }
+.row .rk { color: var(--faint); font-size: 12px; text-align: right; }
+.row .tok { font-size: 16px; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.row .tok .ws { color: var(--faint); }
+.row .bar { position: relative; height: 22px; background: color-mix(in oklab, var(--line) 50%, transparent); border-radius: 5px; overflow: hidden; }
+.row .bar > i { position: absolute; inset: 0 auto 0 0; border-radius: 5px; transition: width .35s ease; }
+.row .bar > s { position: absolute; inset: 0 auto 0 0; border-right: 2px solid var(--ink); opacity: .35; text-decoration: none; transition: width .35s ease; }
+.row .pct { text-align: right; font-variant-numeric: tabular-nums; font-size: 15px; }
+.row .pct small { display: block; font-size: 11px; color: var(--muted); }
+.row.other .bar > i { background: repeating-linear-gradient(45deg, var(--other) 0 6px, transparent 6px 10px); }
+
+.wheel { margin-top: 18px; }
+.wheel .lbl { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; margin-bottom: 6px; display: flex; }
+.wheel .lbl span:last-child { margin-left: auto; text-transform: none; letter-spacing: 0; }
+.strip { position: relative; height: 34px; display: flex; border-radius: 7px; overflow: visible; }
+.strip .seg { height: 100%; position: relative; transition: filter .1s; }
+.strip .seg:first-child { border-radius: 7px 0 0 7px; }
+.strip .seg:last-of-type { border-radius: 0 7px 7px 0; }
+.strip .seg + .seg { box-shadow: inset 1px 0 0 var(--panel); }
+.strip .seg.hot { filter: brightness(1.25) saturate(1.2); }
+.strip .seg.oth { background: repeating-linear-gradient(45deg, var(--other) 0 6px, transparent 6px 10px); }
+.strip .ptr { position: absolute; top: -10px; bottom: -6px; width: 0; left: 0; }
+.strip .ptr::before { content: ""; position: absolute; left: -7px; top: 0; border: 7px solid transparent; border-top: 9px solid var(--ink); }
+.strip .ptr::after { content: ""; position: absolute; left: -1px; top: 9px; bottom: 0; width: 2px; background: var(--ink); }
+.scale { display: flex; justify-content: space-between; font-size: 11px; color: var(--faint); margin-top: 4px; }
+#verdict { margin-top: 12px; font-size: 16px; min-height: 1.5em; }
+#verdict .r { font-variant-numeric: tabular-nums; }
+#histbar { display: none; margin: -4px 0 12px; padding: 8px 10px; border-radius: 8px; background: color-mix(in oklab, var(--focus) 12%, transparent); font-size: 14px; align-items: center; gap: 10px; flex-wrap: wrap; }
+#histbar.on { display: flex; }
+#histbar button { padding: 4px 10px; font-size: 13px; }
+.empty { color: var(--muted); font-size: 15px; padding: 20px 0; }
+.err { color: var(--accent); white-space: pre-wrap; }
+kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; }
+.keys { color: var(--muted); font-size: 12px; padding: 0 24px 18px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>StoryTeller</h1>
+  <span class="sub">a language model writes one token at a time</span>
+  <span id="status"><span id="statusText">Starting…</span><span id="progress"><i></i></span></span>
+</header>
+
+<div class="controls">
+  <label class="field"><span>Prompt</span><input id="prompt" type="text" value="Once upon a time"></label>
+  <label class="field"><span>Model</span><select id="model"></select></label>
+  <label class="field"><span>Top K <output id="kOut">5</output></span><input id="k" type="range" min="1" max="10" value="5"></label>
+  <label class="field"><span>Temperature <output id="tOut">1.0</output></span><input id="temp" type="range" min="0.1" max="2.0" step="0.05" value="1"></label>
+  <label class="field"><span>Seed</span><input id="seed" type="number" value="12345" min="0" step="1" style="width:100px" title="Random seed: the same seed, prompt and settings give the same story"></label>
+  <div class="btns">
+    <button id="startBtn" class="primary" title="Encode the prompt and start over (R)">Start</button>
+    <button id="stepBtn" disabled title="Generate one token (Space or →)">Step</button>
+    <button id="playBtn" disabled title="Play / pause (P)">Play</button>
+    <button id="undoBtn" disabled title="Remove the last token (Backspace)">Undo</button>
+  </div>
+</div>
+
+<details class="more">
+  <summary>More settings</summary>
+  <div class="controls">
+    <label class="field"><span>Pick from</span>
+      <select id="mode">
+        <option value="topk">the top K (renormalized)</option>
+        <option value="full">the full vocabulary</option>
+        <option value="greedy">always the most likely (greedy)</option>
+      </select></label>
+    <label class="field"><span>Max new tokens</span><input id="maxTok" type="number" value="120" min="1"></label>
+    <label class="field"><span>Spin time <output id="spinOut">0.9 s</output></span><input id="spin" type="range" min="0" max="3" step="0.1" value="0.9"></label>
+    <label class="field"><span>Pause between steps <output id="pauseOut">0.6 s</output></span><input id="pause" type="range" min="0" max="4" step="0.1" value="0.6"></label>
+    <label class="field"><span>Story text size <output id="sizeOut">26px</output></span><input id="size" type="range" min="16" max="48" value="26"></label>
+    <label class="check"><input id="twoStep" type="checkbox"> Pause after showing candidates (press Step again to pick)</label>
+    <label class="field" id="customWrap" style="display:none"><span>Custom model (repo id · dtype)</span>
+      <span style="display:flex;gap:6px"><input id="customId" type="text" placeholder="owner/model" style="width:220px"><input id="customDtype" type="text" value="q8" style="width:70px"></span></label>
+    <label class="field"><span>Theme</span>
+      <select id="theme"><option value="">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+  </div>
+</details>
+
+<main>
+  <section class="panel">
+    <h2>The story so far <span class="right mono" id="count"></span></h2>
+    <div id="story"><span class="empty">Choose a model and press <b>Start</b>.</span></div>
+    <div class="legend"><span>Generated tokens are shaded by how surprising the pick was:</span><span>likely</span><span class="ramp"></span><span>unlikely</span><span>· click a token to see the choice it came from</span></div>
+  </section>
+
+  <section class="panel">
+    <h2 id="distTitle">Next-token candidates <span class="right" id="distInfo"></span></h2>
+    <div id="histbar"><span id="histText"></span><button id="rewindBtn">Rewind to here</button><button id="liveBtn">Back to live</button></div>
+    <div id="ctx"></div>
+    <div class="rows" id="rows"></div>
+    <div class="wheel" id="wheel" style="display:none">
+      <div class="lbl"><span>Weighted selection</span><span id="wheelInfo"></span></div>
+      <div class="strip" id="strip"><div class="ptr" id="ptr"></div></div>
+      <div class="scale"><span>0</span><span>0.25</span><span>0.5</span><span>0.75</span><span>1</span></div>
+    </div>
+    <div id="verdict"></div>
+  </section>
+</main>
+<div class="keys"><kbd>Space</kbd>/<kbd>→</kbd> step · <kbd>P</kbd> play/pause · <kbd>Backspace</kbd> undo · <kbd>R</kbd> restart · with “Pause after showing candidates” on, click a candidate to force that choice</div>
+
+<script type="module">
+const TJS_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
+
+const PRESETS = [
+  { label: 'TinyStories Llama · 15M params · 16 MB', id: 'Xenova/llama2.c-stories15M', dtype: 'q8' },
+  { label: 'GPT-2 small · 124M params · 281 MB',      id: 'Xenova/gpt2',                dtype: 'uint8' },
+  { label: 'SmolLM · 135M params · 136 MB',           id: 'HuggingFaceTB/SmolLM-135M',  dtype: 'q8' },
+  { label: 'Custom…', id: '', dtype: '' },
+];
+const MAX_K = 10;
+
+// ---------- small helpers ----------
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function fmtPct(p) {
+  const v = p * 100;
+  if (v >= 10) return v.toFixed(1) + '%';
+  if (v >= 1) return v.toFixed(2) + '%';
+  if (v >= 0.01) return v.toFixed(3) + '%';
+  return v.toExponential(1) + '%';
+}
+// Make whitespace visible inside token labels.
+function showTok(s) {
+  if (s === '') return '<span class="ws">∅</span>';
+  return esc(s).replace(/ /g, '<span class="ws">␣</span>').replace(/\n/g, '<span class="ws">↵</span>').replace(/\t/g, '<span class="ws">⇥</span>');
+}
+// mulberry32: tiny seedable PRNG; state is one uint32 so undo can restore it exactly.
+function rngNext(st) {
+  let t = (st.s = (st.s + 0x6D2B79F5) >>> 0);
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+// ---------- state ----------
+let T = null;               // transformers.js module
+let tok = null, model = null, loadedKey = '';
+let eosIds = new Set(), maxCtx = Infinity;
+const S = {
+  ids: [],                  // full token sequence (prompt + generated)
+  promptLen: 0,
+  gen: [],                  // per generated token: {id, text, cand, r, pickIdx, pFull, rngBefore, forced, tail}
+  logits: null,             // Float32Array logits for the current (live) position
+  phase: 'off',             // off | ready | shown | picking | done
+  playing: false, busy: false, loop: false,
+  rng: { s: 42 },
+  view: -1,                 // -1 = live; otherwise index into S.gen
+  done: false,
+};
+
+// ---------- UI wiring ----------
+const modelSel = $('model');
+PRESETS.forEach((p, i) => modelSel.add(new Option(p.label, String(i))));
+const qModel = params.get('model');
+if (qModel) {
+  const i = PRESETS.findIndex((p) => p.id === qModel);
+  if (i >= 0) modelSel.value = String(i);
+  else { modelSel.value = String(PRESETS.length - 1); $('customId').value = qModel; $('customDtype').value = params.get('dtype') || 'q8'; }
+}
+if (params.get('prompt')) $('prompt').value = params.get('prompt');
+if (params.get('k')) $('k').value = params.get('k');
+if (params.get('temp')) $('temp').value = params.get('temp');
+if (params.get('seed')) $('seed').value = params.get('seed');
+
+function syncLabels() {
+  $('kOut').textContent = $('k').value;
+  $('tOut').textContent = Number($('temp').value).toFixed(2);
+  $('spinOut').textContent = Number($('spin').value).toFixed(1) + ' s';
+  $('pauseOut').textContent = Number($('pause').value).toFixed(1) + ' s';
+  $('sizeOut').textContent = $('size').value + 'px';
+  document.documentElement.style.setProperty('--story-size', $('size').value + 'px');
+  $('customWrap').style.display = currentPreset().id === '' ? '' : 'none';
+}
+function currentPreset() { return PRESETS[Number(modelSel.value)]; }
+function currentModelSpec() {
+  const p = currentPreset();
+  if (p.id) return { id: p.id, dtype: p.dtype };
+  return { id: $('customId').value.trim(), dtype: $('customDtype').value.trim() || 'q8' };
+}
+for (const id of ['k', 'temp', 'spin', 'pause', 'size', 'mode']) $(id).addEventListener('input', () => { syncLabels(); if (id === 'k' || id === 'temp' || id === 'mode') refreshLive(); });
+modelSel.addEventListener('change', syncLabels);
+$('theme').addEventListener('change', () => {
+  const v = $('theme').value;
+  if (v) document.documentElement.setAttribute('data-theme', v); else document.documentElement.removeAttribute('data-theme');
+});
+syncLabels();
+
+function setStatus(text, prog = null) {
+  $('statusText').textContent = text;
+  $('progress').style.display = prog == null ? 'none' : 'block';
+  if (prog != null) $('progress').firstElementChild.style.width = (prog * 100).toFixed(1) + '%';
+}
+function setButtons() {
+  const live = S.phase !== 'off';
+  $('stepBtn').disabled = !live || S.done || S.playing || S.busy || S.phase === 'picking';
+  $('playBtn').disabled = !live || S.done;
+  $('playBtn').textContent = S.playing ? 'Pause' : 'Play';
+  $('undoBtn').disabled = !live || S.gen.length === 0 || S.busy || S.playing;
+  $('startBtn').disabled = S.busy && !S.playing;
+}
+
+// ---------- model ----------
+async function loadModel() {
+  const spec = currentModelSpec();
+  if (!spec.id) throw new Error('Enter a model repo id under “More settings”.');
+  const key = spec.id + '|' + spec.dtype;
+  if (key === loadedKey) return;
+  if (!T) {
+    setStatus('Loading transformers.js…');
+    T = await import(TJS_URL);
+    const local = params.get('local');
+    if (local) { T.env.localModelPath = local; T.env.allowRemoteModels = false; T.env.allowLocalModels = true; }
+  }
+  tok = model = null; loadedKey = '';
+  const files = {};
+  const progress_callback = (e) => {
+    if (e.status === 'progress' && e.total) {
+      files[e.file] = [e.loaded, e.total];
+      let a = 0, b = 0; for (const [l, t] of Object.values(files)) { a += l; b += t; }
+      setStatus(`Downloading ${spec.id} — ${(a / 1e6).toFixed(1)} / ${(b / 1e6).toFixed(1)} MB`, a / b);
+    }
+  };
+  setStatus(`Loading ${spec.id}…`, 0);
+  tok = await T.AutoTokenizer.from_pretrained(spec.id, { progress_callback });
+  model = await T.AutoModelForCausalLM.from_pretrained(spec.id, { dtype: spec.dtype, device: 'wasm', progress_callback });
+  const cfg = model.config;
+  const eos = cfg.eos_token_id ?? tok.eos_token_id;
+  eosIds = new Set([].concat(eos ?? []).map(Number));
+  specialIds = new Set((tok.all_special_ids ?? []).map(Number));
+  maxCtx = cfg.max_position_embeddings ?? cfg.n_positions ?? cfg.n_ctx ?? Infinity;
+  loadedKey = key;
+  setStatus(`${spec.id} · ${spec.dtype} · vocab ${Number(cfg.vocab_size).toLocaleString()} · context ${maxCtx}`);
+}
+
+// Run the model on the whole sequence and return logits for the next position (float32).
+async function forward(ids) {
+  const n = ids.length;
+  const input_ids = new T.Tensor('int64', BigInt64Array.from(ids, BigInt), [1, n]);
+  const attention_mask = new T.Tensor('int64', new BigInt64Array(n).fill(1n), [1, n]);
+  const out = await model({ input_ids, attention_mask });
+  let L = out.logits;
+  if (L.type !== 'float32') L = L.to('float32');
+  const V = L.dims[2];
+  const row = Float32Array.from(L.data.subarray((n - 1) * V, n * V));
+  for (const v of Object.values(out)) { try { v?.dispose?.(); } catch {} }
+  return row;
+}
+
+// Text that token `id` adds after the given context (decoding with a little context keeps
+// leading spaces and multi-byte characters right for both byte-level BPE and SentencePiece).
+function pieceText(ctxIds, id) {
+  const tail = ctxIds.slice(Math.max(0, ctxIds.length - 6)).filter((x) => !isSpecial(x));
+  const a = tok.decode(tail, { skip_special_tokens: true });
+  const b = tok.decode([...tail, id], { skip_special_tokens: true });
+  if (b.startsWith(a)) return b.slice(a.length);
+  return tok.decode([id], { skip_special_tokens: true });
+}
+let specialIds = new Set();
+function isSpecial(id) { return eosIds.has(id) || specialIds.has(id); }
+function tokenLabel(ctxIds, id) {
+  if (isSpecial(id)) return { text: '', label: `⟨${tok.decode([id], { skip_special_tokens: false }) || 'special ' + id}⟩`, special: true };
+  const text = pieceText(ctxIds, id);
+  return { text, label: null, special: false };
+}
+
+// softmax(logits / T) over the whole vocabulary, plus the top-K candidates.
+function distribution(logits, K, temp) {
+  const V = logits.length;
+  let mx = -Infinity; for (let i = 0; i < V; i++) if (logits[i] > mx) mx = logits[i];
+  const p = new Float64Array(V); let Z = 0;
+  for (let i = 0; i < V; i++) { const e = Math.exp((logits[i] - mx) / temp); p[i] = e; Z += e; }
+  for (let i = 0; i < V; i++) p[i] /= Z;
+  // partial selection of top K
+  const top = [];
+  for (let i = 0; i < V; i++) {
+    if (top.length < K) { top.push(i); top.sort((a, b) => p[b] - p[a]); }
+    else if (p[i] > p[top[K - 1]]) { top[K - 1] = i; top.sort((a, b) => p[b] - p[a]); }
+  }
+  const mass = top.reduce((s, i) => s + p[i], 0);
+  return { p, top, mass, V };
+}
+
+// ---------- rendering ----------
+function colorVar(i) { return `var(--c${i % 10})`; }
+function surpriseBg(pFull) {
+  const t = Math.min(1, Math.max(0, -Math.log2(Math.max(pFull, 1e-12)) / 8));
+  return `color-mix(in oklab, var(--surprise) ${(t * 75).toFixed(0)}%, transparent)`;
+}
+
+function renderStory() {
+  const el = $('story');
+  if (S.phase === 'off') return;
+  const promptText = tok.decode(S.ids.slice(0, S.promptLen), { skip_special_tokens: true });
+  let html = `<span class="p">${esc(promptText)}</span>`;
+  S.gen.forEach((g, i) => {
+    const cls = 't' + (i === S.view ? ' sel' : '') + (i === S.gen.length - 1 && S.view === -1 ? ' new' : '');
+    if (g.label) html += ` <span class="end ${cls}" data-i="${i}">${esc(g.label)}</span>`;
+    else html += `<span class="${cls}" data-i="${i}" style="background:${surpriseBg(g.pFull)}" title="p = ${fmtPct(g.pFull)}${g.forced ? ' (forced)' : ''}">${esc(g.text)}</span>`;
+  });
+  if (!S.done) html += '<span class="caret"></span>';
+  el.innerHTML = html;
+  $('count').textContent = `${S.promptLen} prompt + ${S.gen.length} generated tokens`;
+}
+
+// Draw a candidate table. `d` = {cand:[{id,label,p,q}], otherMass, otherCount, mode, extra}
+function renderCandidates(d, ctxText) {
+  $('ctx').innerHTML = ctxText;
+  const scale = 1;   // bars are absolute: full width = probability 1
+  let html = '';
+  d.cand.forEach((c, i) => {
+    const showQ = d.mode === 'topk';
+    html += `<div class="row" data-k="${i}" title="click to force this choice">
+      <span class="rk">${i + 1}</span>
+      <span class="tok mono">${c.label ? esc(c.label) : showTok(c.text)}</span>
+      <span class="bar"><i style="width:${(c.p * scale * 100).toFixed(2)}%;background:${colorVar(i)}"></i>${showQ ? `<s style="width:${(Math.min(1, c.q * scale) * 100).toFixed(2)}%"></s>` : ''}</span>
+      <span class="pct">${fmtPct(c.p)}${showQ ? `<small>${fmtPct(c.q)} within top K</small>` : ''}</span></div>`;
+  });
+  html += `<div class="row other"><span class="rk"></span><span class="tok">all ${d.otherCount.toLocaleString()} others</span>
+    <span class="bar"><i style="width:${(Math.min(1, d.otherMass * scale) * 100).toFixed(2)}%"></i></span><span class="pct">${fmtPct(d.otherMass)}</span></div>`;
+  if (d.extra) {
+    html += `<div class="row win" data-extra="1"><span class="rk">#${d.extra.rank}</span><span class="tok mono">${d.extra.label ? esc(d.extra.label) : showTok(d.extra.text)}</span>
+      <span class="bar"><i style="width:${(Math.max(0.004, d.extra.p * scale) * 100).toFixed(2)}%;background:var(--other)"></i></span><span class="pct">${fmtPct(d.extra.p)}</span></div>`;
+  }
+  $('rows').innerHTML = html;
+  $('distInfo').textContent = d.mode === 'topk' ? 'bar = probability · tick = share within top K' : 'bar = probability';
+  // selection strip
+  const strip = $('strip'), ptr = $('ptr');
+  strip.querySelectorAll('.seg').forEach((s) => s.remove());
+  if (d.mode === 'greedy') { $('wheel').style.display = 'none'; return; }
+  $('wheel').style.display = '';
+  const segs = d.cand.map((c, i) => ({ w: d.mode === 'topk' ? c.q : c.p, color: colorVar(i), k: i }));
+  if (d.mode === 'full') segs.push({ w: d.otherMass, oth: true, k: -1 });
+  for (const s of segs) {
+    const div = document.createElement('div');
+    div.className = 'seg' + (s.oth ? ' oth' : '');
+    div.style.width = (s.w * 100) + '%';
+    if (!s.oth) div.style.background = s.color;
+    div.dataset.k = s.k;
+    strip.insertBefore(div, ptr);
+  }
+  $('wheelInfo').textContent = d.mode === 'topk' ? 'segments = top-K probabilities rescaled to sum to 1' : 'segments = full-vocabulary probabilities';
+  ptr.style.left = '0%';
+}
+
+function markWinner(k) {
+  document.querySelectorAll('#rows .row').forEach((r) => r.classList.toggle('win', r.dataset.k === String(k) || r.dataset.extra === '1'));
+}
+function hotSeg(x) {
+  let acc = 0;
+  for (const seg of $('strip').querySelectorAll('.seg')) {
+    const w = parseFloat(seg.style.width) / 100;
+    seg.classList.toggle('hot', x >= acc && x < acc + w);
+    acc += w;
+  }
+}
+
+function ctxSnippet(ids, upto) {
+  const tail = ids.slice(Math.max(0, upto - 24), upto);
+  const s = tok.decode(tail, { skip_special_tokens: true });
+  return `<span class="mono" style="font-size:12px">after:</span> …${esc(s.slice(-90))}<b>▮</b>`;
+}
+
+// Build candidate display data from a distribution.
+function candData(dist, ctxIds, mode) {
+  const cand = dist.top.map((id) => ({ id, ...tokenLabel(ctxIds, id), p: dist.p[id], q: dist.p[id] / dist.mass }));
+  return { cand, otherMass: Math.max(0, 1 - dist.mass), otherCount: dist.V - dist.top.length, mode };
+}
+
+// Live view: (re)compute from cached logits using current K / temperature / mode.
+let liveDist = null, liveData = null;
+function refreshLive() {
+  if (S.view !== -1 || !S.logits || S.phase === 'picking' || S.done) return;
+  const K = Number($('k').value), temp = Number($('temp').value), mode = $('mode').value;
+  liveDist = distribution(S.logits, mode === 'greedy' ? Math.max(K, 1) : K, temp);
+  liveData = candData(liveDist, S.ids, mode);
+  renderCandidates(liveData, ctxSnippet(S.ids, S.ids.length));
+  $('distTitle').firstChild.textContent = `Step ${S.gen.length + 1} · next-token candidates `;
+  $('verdict').innerHTML = S.phase === 'shown' ? '<span style="color:var(--muted)">Press <b>Step</b> to pick one.</span>' : '';
+}
+
+// ---------- generation ----------
+async function computeNext() {
+  S.busy = true; setButtons();
+  try { S.logits = await forward(S.ids); }
+  finally { S.busy = false; }
+  S.phase = 'shown';
+  S.view = -1; $('histbar').classList.remove('on');
+  refreshLive(); renderStory(); setButtons();
+}
+
+function animatePointer(target, ms) {
+  const ptr = $('ptr');
+  if (ms <= 0) { ptr.style.left = (target * 100) + '%'; hotSeg(target); return Promise.resolve(); }
+  const laps = 2, total = laps + target, t0 = performance.now();
+  return new Promise((resolve) => {
+    function frame(now) {
+      const u = Math.min(1, (now - t0) / ms);
+      const e = 1 - Math.pow(1 - u, 3);              // ease-out cubic: fast spin, slow landing
+      const x = (e * total) % 1 || (u === 1 ? target : 0);
+      ptr.style.left = (x * 100) + '%'; hotSeg(x);
+      if (u < 1) requestAnimationFrame(frame); else { ptr.style.left = (target * 100) + '%'; hotSeg(target); resolve(); }
+    }
+    requestAnimationFrame(frame);
+  });
+}
+
+// Choose a token (weighted selection unless `forcedK` given) and append it.
+async function pick(forcedK = null) {
+  if (S.phase !== 'shown' || !liveDist) return;
+  S.phase = 'picking'; setButtons();
+  const mode = liveData.mode, dist = liveDist;
+  const rngBefore = S.rng.s;
+  let r = null, k = -1, id, extra = null;
+  if (forcedK != null) { k = forcedK; id = dist.top[k]; }
+  else if (mode === 'greedy') { k = 0; id = dist.top[0]; }
+  else {
+    r = rngNext(S.rng);
+    let acc = 0;
+    if (mode === 'topk') {
+      for (k = 0; k < dist.top.length - 1; k++) { acc += dist.p[dist.top[k]] / dist.mass; if (r < acc) break; }
+      id = dist.top[k];
+    } else {
+      for (k = 0; k < dist.top.length; k++) { acc += dist.p[dist.top[k]]; if (r < acc) break; }
+      if (k < dist.top.length) id = dist.top[k];
+      else {   // landed in the long tail: walk the remaining vocabulary
+        const inTop = new Set(dist.top); id = -1;
+        for (let i = 0; i < dist.V; i++) { if (inTop.has(i)) continue; acc += dist.p[i]; id = i; if (r < acc) break; }
+        k = -1;
+        let rank = 1; for (let i = 0; i < dist.V; i++) if (dist.p[i] > dist.p[id]) rank++;
+        extra = { id, ...tokenLabel(S.ids, id), p: dist.p[id], rank };
+      }
+    }
+  }
+  if (r != null) {
+    $('verdict').innerHTML = `<span style="color:var(--muted)">drawing a random number…</span>`;
+    await animatePointer(r, Number($('spin').value) * 1000);
+  }
+  if (extra) { liveData.extra = extra; renderCandidates(liveData, $('ctx').innerHTML); if (r != null) { $('ptr').style.left = (r * 100) + '%'; hotSeg(r); } }
+  markWinner(k);
+  const lab = tokenLabel(S.ids, id);
+  const g = { id, text: lab.text, label: lab.special ? lab.label : null, pFull: dist.p[id], r, pickIdx: k, mode,
+              forced: forcedK != null, rngBefore, cand: liveData, ctxIds: S.ids.slice(), K: dist.top.length,
+              temp: Number($('temp').value) };
+  if (extra) g.cand = { ...liveData, extra };
+  const shown = lab.special ? `<b>${esc(lab.label)}</b>` : `<b class="mono">${showTok(lab.text)}</b>`;
+  $('verdict').innerHTML = forcedK != null ? `You chose ${shown} (p = ${fmtPct(dist.p[id])})`
+    : mode === 'greedy' ? `Greedy: the most likely token is ${shown}`
+    : `r = <span class="r mono">${r.toFixed(3)}</span> → picks ${shown}${extra ? ` — from the long tail (rank ${extra.rank.toLocaleString()})` : ''}`;
+  S.gen.push(g); S.ids.push(id);
+  const maxNew = Number($('maxTok').value) || 120;
+  if (eosIds.has(id)) { S.done = true; S.gen[S.gen.length - 1].label = '⟨end of text⟩'; }
+  if (S.gen.length >= maxNew || S.ids.length >= maxCtx) S.done = true;
+  S.phase = S.done ? 'done' : 'ready';
+  if (S.done) { S.playing = false; setStatus($('statusText').textContent.replace(/ · finished.*/, '') + ' · finished'); }
+  renderStory(); setButtons();
+}
+
+async function step() {
+  if (S.busy || S.done) return;
+  if (S.view !== -1) goLive();
+  try {
+    if (S.phase === 'ready') {
+      await computeNext();
+      if ($('twoStep').checked && !S.playing) return;
+      await sleep(S.playing ? 250 : 120);
+    }
+    if (S.phase === 'shown') await pick();
+  } catch (e) { fail(e); }
+}
+
+async function play() {
+  if (S.playing) { S.playing = false; setButtons(); return; }
+  if (S.loop) return;                       // previous loop still finishing its step
+  S.playing = true; S.loop = true; setButtons();
+  try {
+  while (S.playing && !S.done) {
+    await step();
+    if (!S.playing || S.done) break;
+    await sleep(Number($('pause').value) * 1000);
+  }
+  } finally { S.loop = false; S.playing = false; setButtons(); }
+}
+
+async function start() {
+  S.playing = false;
+  while (S.loop || S.busy || S.phase === 'picking') await sleep(50);   // let an in-flight step finish
+  try {
+    S.busy = true; setButtons();
+    await loadModel();
+    let prompt = $('prompt').value.replace(/[ \t]+$/, '');
+    const enc = tok(prompt);
+    S.ids = Array.from(enc.input_ids.data, Number);
+    S.promptLen = S.ids.length; S.gen = []; S.done = false; S.view = -1;
+    S.rng = { s: (Number($('seed').value) >>> 0) || 0 };
+    S.phase = 'ready'; S.busy = false;
+    renderStory();
+    await step();
+  } catch (e) { fail(e); }
+  finally { S.busy = false; setButtons(); }
+}
+
+function undo() {
+  if (!S.gen.length || S.busy || S.playing) return;
+  const g = S.gen.pop(); S.ids.pop();
+  S.rng.s = g.rngBefore; S.done = false; S.view = -1;
+  $('histbar').classList.remove('on');
+  S.phase = 'ready';
+  computeNext().catch(fail);
+}
+
+// ---------- history view ----------
+function showHistory(i) {
+  if (S.busy || S.loop || S.phase === 'picking') return;
+  const g = S.gen[i]; S.view = i;
+  renderCandidates(g.cand, ctxSnippet(g.ctxIds, g.ctxIds.length));
+  if (g.r != null) { $('ptr').style.left = (g.r * 100) + '%'; hotSeg(g.r); }
+  markWinner(g.pickIdx);
+  $('distTitle').firstChild.textContent = `Step ${i + 1} · candidates at that point `;
+  $('histText').innerHTML = `Viewing step ${i + 1} (K = ${g.K}, T = ${g.temp.toFixed(2)})`;
+  $('histbar').classList.add('on');
+  const shown = g.label ? `<b>${esc(g.label)}</b>` : `<b class="mono">${showTok(g.text)}</b>`;
+  $('verdict').innerHTML = g.forced ? `Forced choice: ${shown}` : g.r == null ? `Greedy pick: ${shown}` : `r = <span class="r mono">${g.r.toFixed(3)}</span> → picked ${shown}`;
+  renderStory(); setButtons();
+}
+function goLive() {
+  S.view = -1; $('histbar').classList.remove('on');
+  renderStory();
+  if (S.done) { $('rows').innerHTML = ''; $('wheel').style.display = 'none'; $('ctx').innerHTML = ''; $('verdict').innerHTML = '<span style="color:var(--muted)">Finished. Undo, rewind, or Start again.</span>'; }
+  else refreshLive();
+}
+function rewindTo(i) {
+  const g = S.gen[i];
+  S.gen.length = i; S.ids = g.ctxIds.slice(); S.rng.s = g.rngBefore;
+  S.done = false; S.view = -1; $('histbar').classList.remove('on');
+  S.phase = 'ready';
+  computeNext().catch(fail);
+}
+
+function fail(e) {
+  console.error(e);
+  S.busy = false; S.playing = false;
+  if (S.phase === 'picking') S.phase = 'shown';
+  setStatus('Error');
+  $('verdict').innerHTML = `<div class="err">${esc(String(e?.message || e))}</div>`;
+  setButtons();
+}
+
+// ---------- events ----------
+$('startBtn').onclick = start;
+$('stepBtn').onclick = step;
+$('playBtn').onclick = play;
+$('undoBtn').onclick = undo;
+$('liveBtn').onclick = goLive;
+$('rewindBtn').onclick = () => { if (S.view >= 0) rewindTo(S.view); };
+$('story').addEventListener('click', (e) => {
+  const t = e.target.closest('[data-i]'); if (!t) return;
+  const i = Number(t.dataset.i);
+  if (S.view === i) goLive(); else showHistory(i);
+});
+$('rows').addEventListener('click', (e) => {
+  const r = e.target.closest('.row[data-k]'); if (!r || S.view !== -1) return;
+  if (S.phase === 'shown' && !S.busy && !S.playing) pick(Number(r.dataset.k)).catch(fail);
+});
+document.addEventListener('keydown', (e) => {
+  // Typing fields keep their keys; sliders/checkboxes/buttons still let Space step (but sliders keep the arrows).
+  if (e.target.matches('input[type=text], input[type=number], textarea, select')) { if (e.key === 'Enter' && (e.target.id === 'prompt' || e.target.id === 'seed')) start(); return; }
+  if (e.target.matches('input[type=range]') && e.key.startsWith('Arrow')) return;
+  if (e.target.matches('button') && e.key === ' ') e.target.blur();
+  if (e.key === ' ' || e.key === 'ArrowRight') { e.preventDefault(); if (!$('stepBtn').disabled) step(); }
+  else if (e.key === 'p' || e.key === 'P') { if (!$('playBtn').disabled) play(); }
+  else if (e.key === 'Backspace') { e.preventDefault(); undo(); }
+  else if (e.key === 'r' || e.key === 'R') start();
+  else if (e.key === 'Escape' && S.view !== -1) goLive();
+});
+setStatus('Ready — press Start (the model downloads once, then the browser caches it)');
+setButtons();
+window.__S = S;   // handy for poking at state from the console
+</script>
+</body>
+</html>

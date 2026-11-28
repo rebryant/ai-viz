@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How Language Models Work</title>
+<meta name="description" content="Interactive visualizations of how large language models operate: next-token sampling, word vectors, and attention.">
+<style>
+:root {
+  --bg:#f6f4ef; --panel:#fffefb; --ink:#1e1d1b; --muted:#77726a; --line:#e3ded5;
+  --pos:#0072B2; --neg:#E69F00; --att:#009E73; --core:#d9d4ca; --accent:#0072B2;
+  --shadow: 0 1px 2px rgba(40,30,10,.06), 0 4px 16px rgba(40,30,10,.05);
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#171716; --panel:#20201e; --ink:#ecebe7; --muted:#a29e96; --line:#36342f;
+          --pos:#56B4E9; --neg:#E69F00; --att:#2fc79a; --core:#3d3b37; --accent:#56B4E9; --shadow:none; }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); }
+body { font: 16px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 1040px; margin: 0 auto; padding: 48px 24px 40px; }
+h1 { margin: 0 0 8px; font: 600 clamp(30px, 5vw, 42px)/1.1 Georgia, "Iowan Old Style", "Palatino Linotype", serif; }
+.lead { margin: 0 0 36px; color: var(--muted); font-size: 18px; max-width: 640px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; }
+a.card { display: flex; flex-direction: column; gap: 10px; padding: 22px 22px 20px; background: var(--panel); border: 1px solid var(--line);
+         border-radius: 16px; box-shadow: var(--shadow); color: inherit; text-decoration: none; transition: transform .15s, border-color .15s; }
+a.card:hover, a.card:focus-visible { transform: translateY(-2px); border-color: var(--accent); outline: none; }
+.card svg { width: 100%; height: 120px; display: block; }
+.num { font-size: 12px; letter-spacing: .8px; text-transform: uppercase; color: var(--muted); }
+.card h2 { margin: 0; font: 600 26px/1.15 Georgia, serif; }
+.card p { margin: 0; }
+.card .what { color: var(--muted); font-size: 14px; margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line); }
+.card .go { color: var(--accent); font-weight: 600; font-size: 15px; }
+footer { margin-top: 36px; color: var(--muted); font-size: 13px; }
+footer p { margin: 6px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>How Language Models Work</h1>
+  <p class="lead">Three interactive visualizations. Everything runs in your browser — nothing you type is sent anywhere.</p>
+
+  <div class="grid">
+    <a class="card" href="apps/storyteller.html">
+      <svg viewBox="0 0 300 120" aria-hidden="true">
+        <rect x="20" y="18" width="190" height="16" rx="4" fill="var(--pos)"/>
+        <rect x="20" y="42" width="120" height="16" rx="4" fill="var(--neg)"/>
+        <rect x="20" y="66" width="70" height="16" rx="4" fill="var(--att)"/>
+        <rect x="20" y="90" width="40" height="16" rx="4" fill="var(--muted)" opacity=".5"/>
+        <path d="M232 14 l10 0 l-5 9 z" fill="var(--ink)"/><line x1="237" y1="22" x2="237" y2="110" stroke="var(--ink)" stroke-width="2"/>
+      </svg>
+      <span class="num">1 · Generating text</span>
+      <h2>StoryTeller</h2>
+      <p>Watch a model write a story one token at a time: at each step it ranks the likely next tokens, then draws one at random, weighted by probability.</p>
+      <p class="what">Downloads a small model on first use (16 MB; larger ones optional).</p>
+      <span class="go">Open StoryTeller →</span>
+    </a>
+
+    <a class="card" href="apps/analogies.html">
+      <svg viewBox="0 0 300 120" aria-hidden="true" id="g2"></svg>
+      <span class="num">2 · Word vectors</span>
+      <h2>Analogies</h2>
+      <p>Each word is a list of 100 numbers. Compute <i>king − man + woman</i> and see which words land closest to the result.</p>
+      <p class="what">Self-contained; works offline.</p>
+      <span class="go">Open Analogies →</span>
+    </a>
+
+    <a class="card" href="apps/context.html">
+      <svg viewBox="0 0 300 120" aria-hidden="true">
+        <g font-family="Georgia, serif" font-size="17" fill="var(--ink)">
+          <rect x="12" y="20" width="34" height="26" rx="4" fill="var(--att)" opacity=".25"/><text x="16" y="39">ate</text>
+          <rect x="52" y="20" width="50" height="26" rx="4" fill="var(--att)" opacity=".7"/><text x="56" y="39">fried</text>
+          <text x="110" y="39" font-weight="700">CHICKEN</text>
+          <rect x="12" y="70" width="34" height="26" rx="4" fill="var(--att)" opacity=".15"/><text x="16" y="89">be</text>
+          <rect x="52" y="70" width="18" height="26" rx="4" fill="var(--att)" opacity=".55"/><text x="56" y="89">a</text>
+          <text x="78" y="89" font-weight="700">CHICKEN</text>
+        </g>
+        <path d="M220 60 C 245 30, 265 25, 290 22 M220 60 C 245 90, 265 95, 290 98" stroke="var(--pos)" stroke-width="3" fill="none"/>
+        <circle cx="220" cy="60" r="5" fill="var(--ink)"/>
+      </svg>
+      <span class="num">3 · Attention</span>
+      <h2>Context</h2>
+      <p>The same word means different things in different sentences. Step through BERT’s 12 layers and watch attention pull the word’s vector apart.</p>
+      <p class="what">Downloads BERT on first use (440 MB) — best on a laptop or desktop.</p>
+      <span class="go">Open Context →</span>
+    </a>
+  </div>
+
+  <footer>
+    <p>Models load from Hugging Face; the browser caches them after the first visit.</p>
+    <p>Word vectors: GloVe (Pennington, Socher &amp; Manning, 2014). Models: llama2.c-stories15M, GPT-2, SmolLM-135M, BERT-base-uncased.</p>
+  </footer>
+</main>
+<script>
+// small spike glyph for the Analogies card (deterministic pseudo-random values)
+(() => {
+  const svg = document.getElementById('g2'); let s = 7, out = '';
+  const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647 - 0.5;
+  const draw = (cx, n) => {
+    let g = '';
+    for (let j = 0; j < n; j++) {
+      const v = rnd() + rnd(), a = 2 * Math.PI * j / n - Math.PI / 2, r0 = 16, r1 = r0 + Math.abs(v) * 38;
+      g += `<line x1="${cx + Math.cos(a) * r0}" y1="${60 + Math.sin(a) * r0}" x2="${cx + Math.cos(a) * r1}" y2="${60 + Math.sin(a) * r1}" stroke="${v >= 0 ? 'var(--pos)' : 'var(--neg)'}" stroke-width="1.6" stroke-linecap="round"/>`;
+    }
+    return g + `<circle cx="${cx}" cy="${60}" r="16" fill="var(--core)"/>`;
+  };
+  out += draw(60, 48) + `<text x="118" y="68" font-size="26" fill="var(--muted)" font-family="Georgia, serif">−</text>` + draw(178, 48);
+  out += `<text x="236" y="68" font-size="26" fill="var(--muted)" font-family="Georgia, serif">…</text>`;
+  svg.innerHTML = out;
+})();
+</script>
+</body>
+</html>
