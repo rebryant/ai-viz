@@ -33,6 +33,9 @@ a.card:hover, a.card:focus-visible { transform: translateY(-2px); border-color: 
 .card .go { color: var(--accent); font-weight: 600; font-size: 15px; }
 footer { margin-top: 36px; color: var(--muted); font-size: 13px; }
 footer p { margin: 6px 0; }
+footer a { color: var(--accent); text-decoration: none; }
+footer a:hover { text-decoration: underline; }
+footer .credit { color: var(--ink); font-size: 14px; margin-bottom: 10px; }
 </style>
 </head>
 <body>
@@ -87,6 +90,7 @@ footer p { margin: 6px 0; }
   </div>
 
   <footer>
+    <p class="credit">Created by <a href="https://www.cs.cmu.edu/~bryant">Randal E. Bryant</a> with help from <a href="https://www.anthropic.com/claude">Claude</a>.</p>
     <p>Models load from Hugging Face; the browser caches them after the first visit.</p>
     <p>Word vectors: GloVe (Pennington, Socher &amp; Manning, 2014). Models: llama2.c-stories15M, GPT-2, SmolLM-135M, BERT-base-uncased.</p>
   </footer>
