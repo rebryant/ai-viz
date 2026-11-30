@@ -65,7 +65,7 @@ header .sub { color: var(--muted); }
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field > span { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
 .field output { color: var(--ink); text-transform: none; letter-spacing: 0; font-weight: 600; }
-#prompt { width: min(420px, 90vw); padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+#prompt { width: min(520px, 90vw); padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
 select, input[type=number], input[type=text] { padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
 input[type=number] { width: 80px; }
 input[type=range] { width: 130px; accent-color: var(--focus); }
@@ -132,6 +132,9 @@ main { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); g
 .scale { display: flex; justify-content: space-between; font-size: 11px; color: var(--faint); margin-top: 4px; }
 #verdict { margin-top: 12px; font-size: 16px; min-height: 1.5em; }
 #verdict .r { font-variant-numeric: tabular-nums; }
+#verdict .stop { margin-top: 10px; padding: 8px 12px; border-left: 3px solid var(--accent); background: color-mix(in oklab, var(--accent) 8%, transparent);
+  border-radius: 0 8px 8px 0; font-size: 14px; display: flex; gap: 10px 14px; align-items: center; flex-wrap: wrap; }
+#verdict .stop button { padding: 5px 12px; font-size: 14px; }
 #histbar { display: none; margin: -4px 0 12px; padding: 8px 10px; border-radius: 8px; background: color-mix(in oklab, var(--focus) 12%, transparent); font-size: 14px; align-items: center; gap: 10px; flex-wrap: wrap; }
 #histbar.on { display: flex; }
 #histbar button { padding: 4px 10px; font-size: 13px; }
@@ -149,11 +152,12 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-
 </header>
 
 <div class="controls">
-  <label class="field"><span>Prompt</span><input id="prompt" type="text" value="Once upon a time"></label>
+  <label class="field"><span>Prompt</span><input id="prompt" type="text" value="Once upon a time, a lazy frog jumped on top of a big rock."></label>
   <label class="field"><span>Model</span><select id="model"></select></label>
-  <label class="field"><span>Top K <output id="kOut">5</output></span><input id="k" type="range" min="1" max="10" value="5"></label>
+  <label class="field"><span>Top K <output id="kOut">8</output></span><input id="k" type="range" min="1" max="10" value="8"></label>
   <label class="field"><span>Temperature <output id="tOut">1.0</output></span><input id="temp" type="range" min="0.1" max="2.0" step="0.05" value="1"></label>
   <label class="field"><span>Seed</span><input id="seed" type="number" value="12345" min="0" step="1" style="width:100px" title="Random seed: the same seed, prompt and settings give the same story"></label>
+  <label class="field"><span>Speed <output id="speedOut"></output></span><input id="speed" type="range" min="1" max="10" step="1" value="4" title="How fast Step and Play go: spinning the pointer plus the pause between tokens"></label>
   <div class="btns">
     <button id="startBtn" class="primary" title="Encode the prompt and start over (R)">Start</button>
     <button id="stepBtn" disabled title="Generate one token (Space or →)">Step</button>
@@ -172,8 +176,6 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-
         <option value="greedy">always the most likely (greedy)</option>
       </select></label>
     <label class="field"><span>Max new tokens</span><input id="maxTok" type="number" value="120" min="1"></label>
-    <label class="field"><span>Spin time <output id="spinOut">0.9 s</output></span><input id="spin" type="range" min="0" max="3" step="0.1" value="0.9"></label>
-    <label class="field"><span>Pause between steps <output id="pauseOut">0.6 s</output></span><input id="pause" type="range" min="0" max="4" step="0.1" value="0.6"></label>
     <label class="field"><span>Story text size <output id="sizeOut">26px</output></span><input id="size" type="range" min="16" max="48" value="26"></label>
     <label class="check"><input id="twoStep" type="checkbox"> Pause after showing candidates (press Step again to pick)</label>
     <label class="field" id="customWrap" style="display:none"><span>Custom model (repo id · dtype)</span>
@@ -209,7 +211,7 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-
 const TJS_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
 
 const PRESETS = [
-  { label: 'TinyStories Llama · 15M params · 16 MB', id: 'Xenova/llama2.c-stories15M', dtype: 'q8' },
+  { label: 'TinyStories Llama · 15M params · 61 MB', id: 'Xenova/llama2.c-stories15M', dtype: 'fp32' },
   { label: 'GPT-2 small · 124M params · 281 MB',      id: 'Xenova/gpt2',                dtype: 'uint8' },
   { label: 'SmolLM · 135M params · 136 MB',           id: 'HuggingFaceTB/SmolLM-135M',  dtype: 'q8' },
   { label: 'Custom…', id: '', dtype: '' },
@@ -270,12 +272,21 @@ if (params.get('prompt')) $('prompt').value = params.get('prompt');
 if (params.get('k')) $('k').value = params.get('k');
 if (params.get('temp')) $('temp').value = params.get('temp');
 if (params.get('seed')) $('seed').value = params.get('seed');
+if (params.get('speed')) $('speed').value = params.get('speed');
+
+// One speed control. Each level sets the time per token during Play; that time is split between
+// a short look at the candidates, spinning the pointer, and a pause after the pick.
+const SECS_PER_TOKEN = [4, 2.5, 1.75, 1.2, 0.8, 0.5, 0.3, 0.15, 0.06, 0];   // levels 1..10
+function secsPerToken() { return SECS_PER_TOKEN[Math.min(10, Math.max(1, Number($('speed').value) || 4)) - 1]; }
+const lookMs = () => 150 * secsPerToken();    // 15% of the time per token
+const spinMs = () => 500 * secsPerToken();    // 50%
+const pauseMs = () => 350 * secsPerToken();   // 35%
 
 function syncLabels() {
   $('kOut').textContent = $('k').value;
   $('tOut').textContent = Number($('temp').value).toFixed(2);
-  $('spinOut').textContent = Number($('spin').value).toFixed(1) + ' s';
-  $('pauseOut').textContent = Number($('pause').value).toFixed(1) + ' s';
+  const T = secsPerToken();
+  $('speedOut').textContent = T === 0 ? 'max' : `${T} s / token`;
   $('sizeOut').textContent = $('size').value + 'px';
   document.documentElement.style.setProperty('--story-size', $('size').value + 'px');
   $('customWrap').style.display = currentPreset().id === '' ? '' : 'none';
@@ -286,7 +297,7 @@ function currentModelSpec() {
   if (p.id) return { id: p.id, dtype: p.dtype };
   return { id: $('customId').value.trim(), dtype: $('customDtype').value.trim() || 'q8' };
 }
-for (const id of ['k', 'temp', 'spin', 'pause', 'size', 'mode']) $(id).addEventListener('input', () => { syncLabels(); if (id === 'k' || id === 'temp' || id === 'mode') refreshLive(); });
+for (const id of ['k', 'temp', 'speed', 'size', 'mode']) $(id).addEventListener('input', () => { syncLabels(); if (id === 'k' || id === 'temp' || id === 'mode') refreshLive(); });
 modelSel.addEventListener('change', syncLabels);
 $('theme').addEventListener('change', () => {
   const v = $('theme').value;
@@ -320,6 +331,7 @@ async function loadModel() {
     const local = params.get('local');
     if (local) { T.env.localModelPath = local; T.env.allowRemoteModels = false; T.env.allowLocalModels = true; }
   }
+  await dropCache();
   tok = model = null; loadedKey = '';
   const files = {};
   const progress_callback = (e) => {
@@ -341,17 +353,47 @@ async function loadModel() {
   setStatus(`${spec.id} · ${spec.dtype} · vocab ${Number(cfg.vocab_size).toLocaleString()} · context ${maxCtx}`);
 }
 
-// Run the model on the whole sequence and return logits for the next position (float32).
+// Run the model and return logits for the next position (float32).
+// Keeps the attention key/value cache from the previous call: when `ids` extends the
+// sequence the cache already covers, only the new token(s) go through the model.
+// (Without the cache, every step re-reads the whole story, so steps get slower as it grows.)
+let kv = null, kvIds = [];
+async function dropCache() {
+  if (kv) { try { await kv.dispose(); } catch {} }
+  kv = null; kvIds = [];
+}
 async function forward(ids) {
   const n = ids.length;
-  const input_ids = new T.Tensor('int64', BigInt64Array.from(ids, BigInt), [1, n]);
+  const reuse = kv && kvIds.length < n && kvIds.every((x, i) => x === ids[i]);
+  if (!reuse) await dropCache();
+  const past = reuse ? kvIds.length : 0, m = n - past;
+  const t0 = performance.now();
+  const input_ids = new T.Tensor('int64', BigInt64Array.from(ids.slice(past), BigInt), [1, m]);
   const attention_mask = new T.Tensor('int64', new BigInt64Array(n).fill(1n), [1, n]);
-  const out = await model({ input_ids, attention_mask });
+  const inputs = { input_ids, attention_mask };
+  if (reuse) inputs.past_key_values = kv;
+  let out;
+  try { out = await model(inputs); }
+  catch (e) {
+    if (!reuse) throw e;
+    console.warn('Cached step failed; recomputing without the cache', e);
+    await dropCache();
+    return forward(ids);
+  }
   let L = out.logits;
   if (L.type !== 'float32') L = L.to('float32');
   const V = L.dims[2];
-  const row = Float32Array.from(L.data.subarray((n - 1) * V, n * V));
-  for (const v of Object.values(out)) { try { v?.dispose?.(); } catch {} }
+  const row = Float32Array.from(L.data.subarray((m - 1) * V, m * V));
+  const pkvs = {};
+  for (const [name, t] of Object.entries(out)) {
+    if (name.startsWith('present')) pkvs[name.replace('present', 'past_key_values')] = t;
+    else { try { t?.dispose?.(); } catch {} }
+  }
+  if (Object.keys(pkvs).length) {
+    if (kv) kv.update(pkvs); else kv = new T.DynamicCache(pkvs);
+    kvIds = ids.slice();
+  }
+  S.lastMs = performance.now() - t0; S.lastNew = m;
   return row;
 }
 
@@ -408,7 +450,8 @@ function renderStory() {
   });
   if (!S.done) html += '<span class="caret"></span>';
   el.innerHTML = html;
-  $('count').textContent = `${S.promptLen} prompt + ${S.gen.length} generated tokens`;
+  $('count').textContent = `${S.promptLen} prompt + ${S.gen.length} generated tokens` +
+    (S.lastMs != null ? ` · last model run ${S.lastMs < 10 ? S.lastMs.toFixed(1) : Math.round(S.lastMs)} ms` : '');
 }
 
 // Draw a candidate table. `d` = {cand:[{id,label,p,q}], otherMass, otherCount, mode, extra}
@@ -490,7 +533,12 @@ function refreshLive() {
 // ---------- generation ----------
 async function computeNext() {
   S.busy = true; setButtons();
-  try { S.logits = await forward(S.ids); }
+  try {
+    S.logits = await forward(S.ids);
+    // Never offer end-of-text or other special tokens (<s>, <unk>, ...): give them probability 0,
+    // so the softmax spreads over ordinary text tokens only.
+    for (const id of new Set([...eosIds, ...specialIds])) if (id >= 0 && id < S.logits.length) S.logits[id] = -Infinity;
+  }
   finally { S.busy = false; }
   S.phase = 'shown';
   S.view = -1; $('histbar').classList.remove('on');
@@ -542,7 +590,7 @@ async function pick(forcedK = null) {
   }
   if (r != null) {
     $('verdict').innerHTML = `<span style="color:var(--muted)">drawing a random number…</span>`;
-    await animatePointer(r, Number($('spin').value) * 1000);
+    await animatePointer(r, spinMs());
   }
   if (extra) { liveData.extra = extra; renderCandidates(liveData, $('ctx').innerHTML); if (r != null) { $('ptr').style.left = (r * 100) + '%'; hotSeg(r); } }
   markWinner(k);
@@ -556,12 +604,35 @@ async function pick(forcedK = null) {
     : mode === 'greedy' ? `Greedy: the most likely token is ${shown}`
     : `r = <span class="r mono">${r.toFixed(3)}</span> → picks ${shown}${extra ? ` — from the long tail (rank ${extra.rank.toLocaleString()})` : ''}`;
   S.gen.push(g); S.ids.push(id);
-  const maxNew = Number($('maxTok').value) || 120;
-  if (eosIds.has(id)) { S.done = true; S.gen[S.gen.length - 1].label = '⟨end of text⟩'; }
-  if (S.gen.length >= maxNew || S.ids.length >= maxCtx) S.done = true;
+  S.stop = eosIds.has(id) ? 'eos' : S.ids.length >= maxCtx ? 'ctx' : S.gen.length >= tokenLimit() ? 'limit' : null;
+  if (S.stop === 'eos') S.gen[S.gen.length - 1].label = '⟨end of text⟩';
+  S.done = S.stop != null;
   S.phase = S.done ? 'done' : 'ready';
-  if (S.done) { S.playing = false; setStatus($('statusText').textContent.replace(/ · finished.*/, '') + ' · finished'); }
+  if (S.done) {
+    S.wasPlaying = S.playing; S.playing = false;
+    setStatus($('statusText').textContent.replace(/ · finished.*/, '') + ' · finished');
+    $('verdict').insertAdjacentHTML('beforeend', stopMessage());
+  }
   renderStory(); setButtons();
+}
+
+// ---------- stopping ----------
+function tokenLimit() { return (Number($('maxTok').value) || 120) + (S.bonus || 0); }
+function stopMessage() {
+  const msg = S.stop === 'eos' ? 'The model ended the story: it chose the end-of-text token. (Undo to take it back and draw again.)'
+    : S.stop === 'ctx' ? `Stopped: the story has filled the model’s ${maxCtx}-token context window.`
+    : `Stopped: reached the limit of ${tokenLimit()} new tokens (change it under “More settings → Max new tokens”).`;
+  const btn = S.stop === 'limit' ? `<button id="contBtn">Continue for ${Number($('maxTok').value) || 120} more</button>` : '';
+  return `<div class="stop"><span>${msg}</span>${btn}</div>`;
+}
+function continueStory() {
+  if (!S.done || S.stop !== 'limit' || S.busy || S.loop) return;
+  S.bonus = S.gen.length;   // the next limit is this many tokens past where we are now
+  S.done = false; S.stop = null; S.phase = 'ready'; S.view = -1;
+  setStatus($('statusText').textContent.replace(/ · finished.*/, ''));
+  $('verdict').innerHTML = '';
+  renderStory(); setButtons();
+  if (S.wasPlaying) play(); else step();
 }
 
 async function step() {
@@ -571,7 +642,8 @@ async function step() {
     if (S.phase === 'ready') {
       await computeNext();
       if ($('twoStep').checked && !S.playing) return;
-      await sleep(S.playing ? 250 : 120);
+      // brief look at the candidates before the pick
+      await sleep(S.playing ? lookMs() : Math.min(120, lookMs()));
     }
     if (S.phase === 'shown') await pick();
   } catch (e) { fail(e); }
@@ -585,7 +657,7 @@ async function play() {
   while (S.playing && !S.done) {
     await step();
     if (!S.playing || S.done) break;
-    await sleep(Number($('pause').value) * 1000);
+    await sleep(pauseMs());
   }
   } finally { S.loop = false; S.playing = false; setButtons(); }
 }
@@ -599,7 +671,7 @@ async function start() {
     let prompt = $('prompt').value.replace(/[ \t]+$/, '');
     const enc = tok(prompt);
     S.ids = Array.from(enc.input_ids.data, Number);
-    S.promptLen = S.ids.length; S.gen = []; S.done = false; S.view = -1;
+    S.promptLen = S.ids.length; S.gen = []; S.done = false; S.stop = null; S.bonus = 0; S.view = -1;
     S.rng = { s: (Number($('seed').value) >>> 0) || 0 };
     S.phase = 'ready'; S.busy = false;
     renderStory();
@@ -611,7 +683,8 @@ async function start() {
 function undo() {
   if (!S.gen.length || S.busy || S.playing) return;
   const g = S.gen.pop(); S.ids.pop();
-  S.rng.s = g.rngBefore; S.done = false; S.view = -1;
+  S.rng.s = g.rngBefore; S.done = false; S.stop = null; S.view = -1;
+  setStatus($('statusText').textContent.replace(/ · finished.*/, ''));
   $('histbar').classList.remove('on');
   S.phase = 'ready';
   computeNext().catch(fail);
@@ -634,13 +707,14 @@ function showHistory(i) {
 function goLive() {
   S.view = -1; $('histbar').classList.remove('on');
   renderStory();
-  if (S.done) { $('rows').innerHTML = ''; $('wheel').style.display = 'none'; $('ctx').innerHTML = ''; $('verdict').innerHTML = '<span style="color:var(--muted)">Finished. Undo, rewind, or Start again.</span>'; }
+  if (S.done) { $('rows').innerHTML = ''; $('wheel').style.display = 'none'; $('ctx').innerHTML = ''; $('verdict').innerHTML = stopMessage(); }
   else refreshLive();
 }
 function rewindTo(i) {
   const g = S.gen[i];
   S.gen.length = i; S.ids = g.ctxIds.slice(); S.rng.s = g.rngBefore;
-  S.done = false; S.view = -1; $('histbar').classList.remove('on');
+  S.done = false; S.stop = null; S.view = -1; $('histbar').classList.remove('on');
+  setStatus($('statusText').textContent.replace(/ · finished.*/, ''));
   S.phase = 'ready';
   computeNext().catch(fail);
 }
@@ -660,6 +734,7 @@ $('stepBtn').onclick = step;
 $('playBtn').onclick = play;
 $('undoBtn').onclick = undo;
 $('liveBtn').onclick = goLive;
+$('verdict').addEventListener('click', (e) => { if (e.target.id === 'contBtn') continueStory(); });
 $('rewindBtn').onclick = () => { if (S.view >= 0) rewindTo(S.view); };
 $('story').addEventListener('click', (e) => {
   const t = e.target.closest('[data-i]'); if (!t) return;
@@ -684,6 +759,7 @@ document.addEventListener('keydown', (e) => {
 setStatus('Ready — press Start (the model downloads once, then the browser caches it)');
 setButtons();
 window.__S = S;   // handy for poking at state from the console
+window.__F = { forward, dropCache };
 </script>
 </body>
 </html>

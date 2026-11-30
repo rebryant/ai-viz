@@ -7,19 +7,23 @@
 <!--
   Context — how attention shifts the meaning of a word.
 
-  Runs BERT (bert-base-uncased by default) in the browser with a small, self-contained JavaScript
-  implementation of the forward pass, so every layer's hidden vectors and attention weights are
-  visible. Weights are read directly from the model's model.safetensors file on Hugging Face
-  (440 MB, downloaded once and cached by the browser).
+  Runs BERT (bert-base-uncased) in the browser with a small, self-contained JavaScript implementation
+  of the forward pass. Weights are read directly from the model's model.safetensors file on Hugging
+  Face (440 MB, downloaded once and cached by the browser).
 
-  Each sentence marks one word in ALL CAPS. The page shows that word's vector at each layer as a
-  spike glyph (one spike per dimension, blue = positive, orange = negative), shades the sentence by
-  how strongly the word attends to each token, and compares the vectors across sentences.
+  Each sentence marks one word in ALL CAPS. For each sentence the page shows
+    - the word's vector after all 12 layers of attention, as a spike glyph
+      (one spike per dimension; blue = positive, orange = negative),
+    - which words it paid attention to (averaged over all layers and heads), and
+    - the vocabulary words closest to that vector, scored by BERT's own word-prediction layer
+      (the layer BERT was trained with to name the word at a position), leaving out the word itself.
+  A "dictionary" card shows the word before any attention: its row of the embedding table and the
+  words whose rows are most similar (cosine similarity).
 
   Serve from a local web server so the browser can cache the model:
       python3 -m http.server 8000      # then open http://localhost:8000/context.html
-  URL parameters: ?model=<hf-repo with BERT-architecture model.safetensors>  ?local=<dir/> (offline:
-  expects <dir>/config.json, vocab.txt, model.safetensors)
+  URL parameters: ?s=sentence1|sentence2|...   ?local=<dir/> (offline: expects <dir>/config.json,
+  vocab.txt, model.safetensors)   ?model=<hf repo with a BERT model.safetensors>
 -->
 <style>
 :root {
@@ -66,40 +70,26 @@ button:disabled { opacity: .5; cursor: default; }
 .hint { color: var(--muted); font-size: 13px; max-width: 420px; }
 #inErr { color: var(--ink); font-size: 14px; }
 
-.layerbar { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
-.layerbar .big { font: 600 22px/1 Georgia, serif; min-width: 9.5em; }
-.layerbar .big small { display: block; font: 12px/1.4 ui-sans-serif, system-ui, sans-serif; color: var(--muted); font-weight: 400; margin-top: 4px; }
-#layer { width: min(420px, 70vw); accent-color: var(--focus); }
-.layerbar label { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 14px; }
-.layerbar select { padding: 4px 6px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
-
-.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
-.card { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
-.card .head { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; }
+.card { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 10px; }
+.card .head { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
 .card .head .dot { width: 10px; height: 10px; border-radius: 50%; }
-.card svg.glyph { width: 100%; max-width: 250px; height: auto; display: block; margin: 0 auto; overflow: visible; }
-.sent { font: 18px/1.9 Georgia, serif; }
+.card svg.glyph { width: 100%; max-width: 230px; height: auto; display: block; margin: 0 auto; overflow: visible; }
+.card.dict { background: color-mix(in oklab, var(--line) 25%, transparent); }
+.sent { font: 18px/1.9 Georgia, serif; min-height: 2.2em; }
 .sent .tk { padding: 2px 1px; border-radius: 4px; cursor: default; }
 .sent .tk.key { font-weight: 700; box-shadow: inset 0 -2px 0 var(--ink); }
-.sent .tk.sp { font: 11px ui-monospace, monospace; color: var(--muted); }
-.card .meta { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.card .meta b { color: var(--ink); font-weight: 600; }
-.card.dict { background: color-mix(in oklab, var(--line) 25%, transparent); }
-
-.legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-top: 12px; align-items: center; }
+.matches h3 { margin: 2px 0 6px; font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .6px; display: flex; }
+.matches h3 span:last-child { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.m { display: grid; grid-template-columns: minmax(70px, 7.5em) 1fr 44px; gap: 8px; align-items: center; padding: 1px 0; }
+.m .w { font: 17px/1.35 Georgia, serif; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m .bar { height: 12px; border-radius: 3px; background: color-mix(in oklab, var(--line) 55%, transparent); overflow: hidden; }
+.m .bar i { display: block; height: 100%; border-radius: 3px; }
+.m .v { text-align: right; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; color: var(--muted); margin-top: 14px; align-items: center; }
 .legend i { display: inline-block; width: 18px; height: 4px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
-.legend .att { width: 40px; height: 12px; border-radius: 3px; background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--att) 70%, transparent)); border: 1px solid var(--line); }
-
-.cols { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 16px; }
-@media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
-table.sim { border-collapse: collapse; font-variant-numeric: tabular-nums; }
-table.sim th, table.sim td { padding: 8px 10px; text-align: center; }
-table.sim th { font-weight: 600; font-size: 13px; color: var(--muted); }
-table.sim td { font-size: 16px; border-radius: 6px; }
-table.sim th .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; }
-#chart svg { width: 100%; height: auto; display: block; }
-#chart text { font: 11px ui-sans-serif, system-ui, sans-serif; fill: var(--muted); }
-.note { color: var(--muted); font-size: 13px; margin-top: 10px; }
+.legend .att { display: inline-block; vertical-align: middle; margin-right: 6px; width: 40px; height: 12px; border-radius: 3px; background: linear-gradient(90deg, transparent, color-mix(in oklab, var(--att) 70%, transparent)); border: 1px solid var(--line); }
+.note { color: var(--muted); font-size: 13px; margin-top: 10px; max-width: 760px; }
 #dimInfo { font-variant-numeric: tabular-nums; }
 @media (max-width: 600px) { header, .wrap { padding-left: 16px; padding-right: 16px; } }
 </style>
@@ -107,7 +97,7 @@ table.sim th .dot { display: inline-block; width: 9px; height: 9px; border-radiu
 <body>
 <header>
   <h1>Context</h1>
-  <span class="sub">attention lets the surrounding words reshape a word’s vector</span>
+  <span class="sub">attention lets the surrounding words change what a word means</span>
   <span id="status"><span id="statusText"></span><span id="progress"><i></i></span></span>
 </header>
 
@@ -117,44 +107,27 @@ table.sim th .dot { display: inline-block; width: 9px; height: 9px; border-radiu
       <textarea id="sents" spellcheck="false" aria-label="sentences, one per line"></textarea>
       <div class="side">
         <button id="run" class="primary">Run BERT</button>
-        <div class="hint">One sentence per line. Write the word to follow in CAPITALS — the same word in every sentence, or different words if you like.</div>
+        <div class="hint">One sentence per line. Write the word to follow in CAPITALS.</div>
         <div id="inErr"></div>
       </div>
     </div>
     <div class="chips" id="examples" style="margin-top:12px"><span>Examples:</span></div>
   </section>
 
-  <section class="panel" id="layerPanel" style="display:none">
-    <div class="layerbar">
-      <div class="big" id="layerName">Layer 0<small></small></div>
-      <input id="layer" type="range" min="0" max="12" value="0" aria-label="layer">
-      <button id="playL">▶ Layers</button>
-      <label>Attention from <select id="head"></select></label>
-      <label><input type="checkbox" id="hideSp" checked> ignore [CLS]/[SEP]</label>
-    </div>
-  </section>
-
   <section class="panel" id="cardsPanel" style="display:none">
-    <h2>The marked word’s vector in each sentence <span class="r" id="dimInfo">Hover over a spike to compare one dimension across sentences.</span></h2>
+    <h2>One word, different meanings <span class="r" id="dimInfo">Hover over a spike to compare one dimension.</span></h2>
     <div class="cards" id="cards"></div>
     <div class="legend">
       <span><i style="background:var(--pos)"></i>positive value</span>
       <span><i style="background:var(--neg)"></i>negative value</span>
-      <span><span class="att" style="display:inline-block;vertical-align:middle;margin-right:6px"></span>how much the marked word attends to each token in the selected layer</span>
+      <span><span class="att"></span>how much the word paid attention to each other word</span>
+    </div>
+    <div class="note">
+      <b>Closest words</b> are scored by BERT’s own word-prediction layer — the part it was trained with to say which word belongs at a position — applied to the vector, leaving out the word itself.
+      Percentages are shares among those other words. “Closest” means <i>fits this spot</i>: opposites (light / heavy) often fit too.
     </div>
   </section>
 
-  <div class="cols" id="simPanel" style="display:none">
-    <section class="panel">
-      <h2>Cosine similarity at this layer</h2>
-      <div id="matrix"></div>
-      <div class="note" id="matrixNote"></div>
-    </section>
-    <section class="panel">
-      <h2>Similarity layer by layer <span class="r">each line is one pair of sentences</span></h2>
-      <div id="chart"></div>
-    </section>
-  </div>
 </div>
 
 <script>
@@ -168,7 +141,7 @@ const LOCAL = params.get('local');
 const base = LOCAL ? LOCAL.replace(/\/?$/, '/') : `https://huggingface.co/${MODEL}/resolve/main/`;
 
 const EXAMPLES = {
-  chicken: ['He ate fried CHICKEN.', 'He checked the CHICKEN coop.', "Don't be a CHICKEN!"],
+  chicken: ['He ate fried CHICKEN.', 'He checked the CHICKEN coop.', 'He was too much of a CHICKEN to jump off the high dive.'],
   bank: ['She sat on the river BANK.', 'He deposited his pay at the BANK.', 'The pilot began to BANK the plane left.'],
   bat: ['He swung the BAT and hit a home run.', 'A BAT flew out of the cave at dusk.', "She didn't BAT an eye."],
   spring: ['The flowers bloom in the SPRING.', 'The mattress has a broken SPRING.', 'We drank water from a mountain SPRING.'],
@@ -188,7 +161,6 @@ function setStatus(t, p = null) {
   $('progress').style.display = p == null ? 'none' : 'block';
   if (p != null) $('progress').firstElementChild.style.width = (100 * p).toFixed(1) + '%';
 }
-
 // =====================================================================================
 // Model loading: config.json, vocab.txt, model.safetensors
 // =====================================================================================
@@ -407,11 +379,61 @@ async function bert(ids, onLayer) {
 }
 
 // =====================================================================================
+// Closest words
+// =====================================================================================
+// Words never shown as matches: function words, and a few words not wanted in a classroom.
+const SKIP = new Set(('a an the and or but if of to in on at by for with from as into onto than then that this these those ' +
+  'is are was were be been being am do does did has have had will would can could shall should may might must ' +
+  'he she it they we you i me him her them us my his its our your their mine hers ours theirs who whom whose which what ' +
+  'not no nor so too very just also there here when where why how all any some each every both either neither ' +
+  'up down out off over under again once one two s t').split(' '));
+const BLOCK = new Set('bitch bitches pussy dick dicks fuck fucking fucked shit cunt ass asshole bastard whore slut cock damn hell sex sexy porn nigger nigga fag faggot retard'.split(' '));
+let OK = null;   // OK[i] = vocabulary entry i may be shown as a match
+function okMask() {
+  if (OK) return OK;
+  OK = new Uint8Array(M.inv.length);
+  M.inv.forEach((w, i) => { OK[i] = /^[a-z]{2,}$/.test(w) && !SKIP.has(w) && !BLOCK.has(w) ? 1 : 0; });
+  return OK;
+}
+const gelu = (x) => 0.5 * x * (1 + erf(x / Math.SQRT2));
+// BERT's word-prediction layer: dense + GELU + LayerNorm, then a score for every vocabulary word
+// (dot product with that word's embedding row, plus a bias).
+function predictScores(h) {
+  const { W, cfg } = M, H = cfg.hidden_size, V = M.inv.length;
+  const Wd = W('cls.predictions.transform.dense.weight'), bd = W('cls.predictions.transform.dense.bias');
+  const t = new Float32Array(H);
+  for (let o = 0; o < H; o++) { let s = bd[o]; for (let k = 0; k < H; k++) s += h[k] * Wd[o * H + k]; t[o] = gelu(s); }
+  layerNorm(t, 1, H, W('cls.predictions.transform.LayerNorm.weight'), W('cls.predictions.transform.LayerNorm.bias'), cfg.layer_norm_eps ?? 1e-12);
+  const E = W('embeddings.word_embeddings.weight'), b = W('cls.predictions.bias'), sc = new Float32Array(V);
+  for (let i = 0; i < V; i++) { let s = b[i]; const o = i * H; for (let k = 0; k < H; k++) s += t[k] * E[o + k]; sc[i] = s; }
+  return sc;
+}
+// Exclude the word itself and its plural.
+function excluded(word) { return new Set([word, word + 's', word + 'es', word.replace(/y$/, 'ies')]); }
+function topMatches(sc, word, n, softmax) {
+  const ok = okMask(), ex = excluded(word), idx = [];
+  for (let i = 0; i < sc.length; i++) if (ok[i] && !ex.has(M.inv[i])) idx.push(i);
+  idx.sort((a, b) => sc[b] - sc[a]);
+  if (!softmax) return idx.slice(0, n).map((i) => ({ w: M.inv[i], v: sc[i] }));
+  const mx = sc[idx[0]]; let z = 0; for (const i of idx) z += Math.exp(sc[i] - mx);
+  return idx.slice(0, n).map((i) => ({ w: M.inv[i], v: Math.exp(sc[i] - mx) / z }));
+}
+// Before attention: cosine similarity between embedding-table rows.
+let ENORM = null;
+function embeddingNeighbors(v, word, n) {
+  const H = M.cfg.hidden_size, E = M.W('embeddings.word_embeddings.weight'), V = M.inv.length;
+  if (!ENORM) { ENORM = new Float32Array(V); for (let i = 0; i < V; i++) { let s = 0; for (let k = 0; k < H; k++) s += E[i * H + k] ** 2; ENORM[i] = Math.sqrt(s) || 1; } }
+  let vn = 0; for (const x of v) vn += x * x; vn = Math.sqrt(vn);
+  const sc = new Float32Array(V);
+  for (let i = 0; i < V; i++) { let s = 0; const o = i * H; for (let k = 0; k < H; k++) s += v[k] * E[o + k]; sc[i] = s / (vn * ENORM[i]); }
+  return topMatches(sc, word, 8, false);
+}
+
+// =====================================================================================
 // Visualization
 // =====================================================================================
 const SVGNS = 'http://www.w3.org/2000/svg';
 function unit(v) { let s = 0; for (const x of v) s += x * x; s = Math.sqrt(s) || 1; return Float32Array.from(v, (x) => x / s); }
-function cos(a, b) { let s = 0, na = 0, nb = 0; for (let i = 0; i < a.length; i++) { s += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; } return s / Math.sqrt(na * nb); }
 function glyph(v) {
   // v is unit length; typical |value| ~ 1/sqrt(D). Spikes saturate at 4/sqrt(D).
   const D = v.length, FULL = 4 / Math.sqrt(D);
@@ -431,15 +453,9 @@ function glyph(v) {
   s += `<line class="hl" x1="0" y1="0" x2="0" y2="0" stroke="var(--hl)" stroke-width="0.8" stroke-dasharray="3 2" opacity="0"/>`;
   return s + '</svg>';
 }
+const sColor = (i) => `var(--s${(i % 7) + 1})`;
 
-let R = null;   // results: { items:[{text,toks,keyIdx,states:[Float32Array per layer]}], L, NH, dict }
-let layer = 0, playTimer = null;
-
-function keyVector(res, keyIdx, l, H) {
-  const v = new Float32Array(H), S = res.states[l];
-  for (const i of keyIdx) for (let k = 0; k < H; k++) v[k] += S[i * H + k] / keyIdx.length;
-  return v;
-}
+let R = null;   // { dict:{word, vec, matches}, items:[{text, toks, keyIdx, vec, attn, matches}] }
 
 async function run() {
   $('inErr').textContent = '';
@@ -449,131 +465,77 @@ async function run() {
   $('run').disabled = true;
   try {
     await loadModel();
-    const H = M.cfg.hidden_size, items = [];
+    try { M.W('cls.predictions.bias'); } catch { throw new Error('This model file has no word-prediction layer (cls.predictions.*), so closest words can’t be computed.'); }
+    const H = M.cfg.hidden_size, L = M.cfg.num_hidden_layers, items = [];
     for (let si = 0; si < lines.length; si++) {
       const toks = tokenize(lines[si]);
       const keyIdx = toks.map((t, i) => (t.key ? i : -1)).filter((i) => i >= 0);
       if (!keyIdx.length) throw new Error(`Line ${si + 1} has no word in CAPITALS: “${lines[si]}”`);
-      const words = new Set(keyIdx.map((i) => toks[i].word));
-      if (words.size > 1) throw new Error(`Line ${si + 1} has more than one CAPITALIZED word; mark just one.`);
-      const res = await bert(toks.map((t) => t.id), (l, L) => setStatus(`Running sentence ${si + 1}/${lines.length} · layer ${l}/${L}`, (si + l / L) / lines.length));
-      items.push({ text: lines[si], toks, keyIdx, res, vecs: res.states.map((_, l) => keyVector(res, keyIdx, l, H)) });
+      if (new Set(keyIdx.map((i) => toks[i].word)).size > 1) throw new Error(`Line ${si + 1} has more than one CAPITALIZED word; mark just one.`);
+      const res = await bert(toks.map((t) => t.id), (l) => setStatus(`Running sentence ${si + 1} of ${lines.length}`, (si + l / L) / lines.length));
+      // the word's vector after the last layer (averaged over its word pieces if it was split)
+      const vec = new Float32Array(H), S = res.states[L];
+      for (const i of keyIdx) for (let k = 0; k < H; k++) vec[k] += S[i * H + k] / keyIdx.length;
+      // attention from the word to every token, averaged over all layers and heads
+      const n = toks.length, attn = new Float32Array(n);
+      for (const A of res.attns) for (const a of A) for (const i of keyIdx) for (let j = 0; j < n; j++) attn[j] += a[i * n + j];
+      const word = keyIdx.map((i) => toks[i].text.replace(/^##/, '')).join('');
+      items.push({ text: lines[si], toks, keyIdx, vec, attn, word, matches: topMatches(predictScores(vec), word, 8, true) });
+      await new Promise((r) => setTimeout(r, 0));
     }
-    // the "dictionary" row(s) of the embedding table for the marked word in sentence 1
-    const we = M.W('embeddings.word_embeddings.weight'), d = new Float32Array(H);
-    const ids0 = items[0].keyIdx.map((i) => items[0].toks[i].id);
-    for (const id of ids0) for (let k = 0; k < H; k++) d[k] += we[id * H + k] / ids0.length;
-    R = { items, L: M.cfg.num_hidden_layers, NH: M.cfg.num_attention_heads, H, dict: d, dictWord: items[0].keyIdx.map((i) => items[0].toks[i].text).join(' ') };
-    setStatus(`${MODEL} · ${R.L} layers · ${R.NH} heads · ${H} dimensions`);
-    $('layer').max = R.L;
-    $('head').innerHTML = `<option value="avg">all ${R.NH} heads (average)</option>` + Array.from({ length: R.NH }, (_, i) => `<option value="${i}">head ${i + 1}</option>`).join('');
-    for (const id of ['layerPanel', 'cardsPanel']) $(id).style.display = '';
-    $('simPanel').style.display = '';
-    if (layer > R.L) layer = R.L;
+    // the dictionary card is for the word marked in the first sentence
+    const E = M.W('embeddings.word_embeddings.weight'), it0 = items[0], dv = new Float32Array(H);
+    for (const i of it0.keyIdx) for (let k = 0; k < H; k++) dv[k] += E[it0.toks[i].id * H + k] / it0.keyIdx.length;
+    R = { items, H, dict: { word: it0.word, vec: dv, matches: embeddingNeighbors(dv, it0.word, 8) } };
+    setStatus(`${MODEL} · ${L} layers · ${H} dimensions`);
+    $('cardsPanel').style.display = '';
     render();
   } catch (e) {
     console.error(e); $('inErr').textContent = String(e.message || e); setStatus('');
   } finally { $('run').disabled = false; }
 }
 
-const sColor = (i) => `var(--s${(i % 7) + 1})`;
-function attnRow(item, l, head) {
-  // attention from the marked word (mean over its pieces) to every token, in layer l (1-based)
-  const A = item.res.attns[l - 1], n = item.toks.length, row = new Float32Array(n);
-  const heads = head === 'avg' ? A.map((_, i) => i) : [Number(head)];
-  for (const hd of heads) for (const i of item.keyIdx) for (let j = 0; j < n; j++) row[j] += A[hd][i * n + j] / (heads.length * item.keyIdx.length);
-  return row;
+function matchList(ms, color, fmt, title, right) {
+  const max = Math.max(...ms.map((m) => m.v), 1e-9);
+  return `<div class="matches"><h3><span>${title}</span><span>${right}</span></h3>` + ms.map((m) => `
+    <div class="m"><span class="w">${esc(m.w)}</span><span class="bar"><i style="width:${(Math.max(0, m.v) / max * 100).toFixed(1)}%;background:${color}"></i></span><span class="v">${fmt(m.v)}</span></div>`).join('') + '</div>';
 }
 
 function render() {
-  if (!R) return;
-  $('layer').value = layer;
-  $('layerName').innerHTML = (layer === 0 ? 'Layer 0' : `Layer ${layer} of ${R.L}`) +
-    `<small>${layer === 0 ? 'word + position embeddings — before any attention' : `after ${layer} round${layer > 1 ? 's' : ''} of attention + feed-forward`}</small>`;
-  const head = $('head').value || 'avg', hide = $('hideSp').checked;
-  // cards
-  let html = `<div class="card dict"><div class="head">dictionary vector · the same in every sentence</div>${glyph(unit(R.dict))}
-    <div class="sent"><span class="tk key">${esc(R.dictWord)}</span></div>
-    <div class="meta">Row of the embedding table, before position is added and before any attention.</div></div>`;
+  const pct = (p) => (p >= 0.095 ? (p * 100).toFixed(0) : p >= 0.001 ? (p * 100).toFixed(1) : '<0.1') + '%';
+  let html = `<div class="card dict"><div class="head">before attention · dictionary entry</div>${glyph(unit(R.dict.vec))}
+    <div class="sent"><span class="tk key">${esc(R.dict.word.toUpperCase())}</span> <span style="color:var(--muted);font:14px ui-sans-serif,system-ui,sans-serif">— the same vector in every sentence</span></div>
+    ${matchList(R.dict.matches, 'var(--faint)', (v) => v.toFixed(2), 'Closest words', 'cosine')}</div>`;
   R.items.forEach((it, si) => {
-    const v = it.vecs[layer];
-    let sentHtml = '';
-    if (layer > 0) {
-      const row = attnRow(it, layer, head);
-      let mx = 0, tot = 0;
-      it.toks.forEach((t, j) => { if (!(hide && t.special)) { mx = Math.max(mx, row[j]); tot += row[j]; } });
-      sentHtml = it.toks.map((t, j) => {
-        if (hide && t.special) return '';
-        const w = hide ? row[j] / tot : row[j];
-        const bg = `color-mix(in oklab, var(--att) ${(Math.min(1, row[j] / mx) * 70).toFixed(0)}%, transparent)`;
-        const txt = t.special ? `<span class="sp">${t.text}</span>` : esc(t.text.replace(/^##/, '·'));
-        return `<span class="tk${t.key ? ' key' : ''}${t.special ? ' sp' : ''}" style="background:${bg}" title="${esc(t.text)}: ${(w * 100).toFixed(1)}% of attention">${txt}</span>`;
-      }).join(' ');
-    } else {
-      sentHtml = it.toks.filter((t) => !(hide && t.special)).map((t) => `<span class="tk${t.key ? ' key' : ''}${t.special ? ' sp' : ''}">${t.special ? `<span class="sp">${t.text}</span>` : esc(t.text.replace(/^##/, '·'))}</span>`).join(' ');
-    }
-    const moved = cos(v, it.vecs[0]);
-    html += `<div class="card"><div class="head"><span class="dot" style="background:${sColor(si)}"></span>sentence ${si + 1}</div>${glyph(unit(v))}
-      <div class="sent">${sentHtml}</div>
-      <div class="meta">cosine with its own layer-0 vector: <b>${moved.toFixed(3)}</b>${it.keyIdx.length > 1 ? ` · ${it.keyIdx.length} word pieces, averaged` : ''}</div></div>`;
+    let mx = 0, tot = 0;
+    it.toks.forEach((t, j) => { if (!t.special && !t.key) { mx = Math.max(mx, it.attn[j]); tot += it.attn[j]; } });
+    // rebuild the sentence from its tokens: word pieces (##) and punctuation attach to what precedes them
+    let sent = '', prev = null;
+    it.toks.forEach((t, j) => {
+      if (t.special) return;
+      const piece = t.text.startsWith('##'), punct = /^[^\p{L}\p{N}]$/u.test(t.text);
+      const glue = prev == null || piece || (punct && !/^[(\[“"]$/.test(t.text)) || /^['’\-(\[“"]$/.test(prev);
+      const txt = esc(t.text.replace(/^##/, ''));
+      if (!glue) sent += ' ';
+      if (t.key) sent += `<span class="tk key">${txt}</span>`;
+      else {
+        const bg = `color-mix(in oklab, var(--att) ${(Math.min(1, it.attn[j] / (mx || 1)) * 70).toFixed(0)}%, transparent)`;
+        sent += `<span class="tk" style="background:${bg}" title="${(100 * it.attn[j] / (tot || 1)).toFixed(0)}% of its attention to the other words">${txt}</span>`;
+      }
+      prev = t.text;
+    });
+    html += `<div class="card"><div class="head"><span class="dot" style="background:${sColor(si)}"></span>sentence ${si + 1} · after attention</div>
+      ${glyph(unit(it.vec))}<div class="sent">${sent}</div>
+      ${matchList(it.matches, sColor(si), pct, 'Closest words', 'share')}</div>`;
   });
   $('cards').innerHTML = html;
   attachHover();
-  renderMatrix(); renderChart();
-}
-
-function renderMatrix() {
-  const N = R.items.length;
-  let h = '<table class="sim"><tr><th></th>' + R.items.map((_, i) => `<th><span class="dot" style="background:${sColor(i)}"></span>${i + 1}</th>`).join('') + '</tr>';
-  let lo = 1, loPair = null;
-  for (let i = 0; i < N; i++) {
-    h += `<tr><th><span class="dot" style="background:${sColor(i)}"></span>${i + 1}</th>`;
-    for (let j = 0; j < N; j++) {
-      const c = cos(R.items[i].vecs[layer], R.items[j].vecs[layer]);
-      if (i < j && c < lo) { lo = c; loPair = [i, j]; }
-      const t = Math.max(0, Math.min(1, c));
-      h += i === j ? '<td style="color:var(--faint)">—</td>' : `<td style="background:color-mix(in oklab, var(--focus) ${(t * t * 45).toFixed(0)}%, transparent)">${c.toFixed(3)}</td>`;
-    }
-    h += '</tr>';
-  }
-  $('matrix').innerHTML = h + '</table>';
-  $('matrixNote').innerHTML = loPair ? `At this layer the most different uses are sentences <b>${loPair[0] + 1}</b> and <b>${loPair[1] + 1}</b> (cosine ${lo.toFixed(3)}). ` +
-    `BERT’s vectors tend to share a common direction, so even unrelated words can score well above zero — compare the numbers with each other rather than with 0.` : '';
-}
-
-function renderChart() {
-  const N = R.items.length, Lmax = R.L, W = 520, Hh = 240, ml = 40, mr = 70, mt = 10, mb = 30;
-  const pairs = [];
-  for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) pairs.push([i, j]);
-  const series = pairs.map(([i, j]) => R.items[i].vecs.map((v, l) => cos(v, R.items[j].vecs[l])));
-  let ymin = Math.min(...series.flat(), 1); ymin = Math.max(-1, Math.floor(ymin * 10) / 10 - 0.05);
-  const x = (l) => ml + (l / Lmax) * (W - ml - mr), y = (c) => mt + (1 - (c - ymin) / (1 - ymin)) * (Hh - mt - mb);
-  let s = `<svg viewBox="0 0 ${W} ${Hh}" xmlns="${SVGNS}">`;
-  for (let t = Math.ceil(ymin * 10) / 10; t <= 1.0001; t += 0.1) {
-    s += `<line x1="${ml}" x2="${W - mr}" y1="${y(t)}" y2="${y(t)}" stroke="var(--line)"/><text x="${ml - 6}" y="${y(t) + 4}" text-anchor="end">${t.toFixed(1)}</text>`;
-  }
-  for (let l = 0; l <= Lmax; l += Lmax > 8 ? 2 : 1) s += `<text x="${x(l)}" y="${Hh - 10}" text-anchor="middle">${l}</text>`;
-  s += `<text x="${(ml + W - mr) / 2}" y="${Hh}" text-anchor="middle">layer</text>`;
-  s += `<line x1="${x(layer)}" x2="${x(layer)}" y1="${mt}" y2="${Hh - mb}" stroke="var(--ink)" stroke-dasharray="3 3" opacity=".5"/>`;
-  const show = pairs.length <= 6 ? pairs.map((_, k) => k) : pairs.map((p, k) => (p[0] === 0 ? k : -1)).filter((k) => k >= 0);
-  const labels = [];
-  for (const k of show) {
-    const [i, j] = pairs[k], pts = series[k].map((c, l) => `${x(l).toFixed(1)},${y(c).toFixed(1)}`).join(' ');
-    s += `<polyline points="${pts}" fill="none" stroke="${sColor(i)}" stroke-width="2.5" stroke-linejoin="round"/>`;
-    s += `<polyline points="${pts}" fill="none" stroke="${sColor(j)}" stroke-width="2.5" stroke-dasharray="4 6" stroke-linejoin="round"/>`;
-    s += `<circle cx="${x(layer)}" cy="${y(series[k][layer])}" r="3.5" fill="var(--panel)" stroke="var(--ink)"/>`;
-    labels.push({ y: y(series[k][Lmax]), t: `${i + 1}–${j + 1}` });
-  }
-  labels.sort((a, b) => a.y - b.y);
-  for (let k = 1; k < labels.length; k++) if (labels[k].y - labels[k - 1].y < 13) labels[k].y = labels[k - 1].y + 13;
-  for (const lb of labels) s += `<text x="${W - mr + 8}" y="${lb.y + 4}" style="fill:var(--ink)">${lb.t}</text>`;
-  $('chart').innerHTML = s + '</svg>' + (show.length < pairs.length ? '<div class="note">Showing sentence 1 against each of the others.</div>' : '');
 }
 
 // Hover one spike → highlight that dimension in every glyph and list its values.
 function attachHover() {
   const svgs = [...document.querySelectorAll('#cards svg.glyph')];
-  const D = R.H;
+  const vecs = [R.dict.vec, ...R.items.map((it) => it.vec)].map(unit), D = R.H;
   const set = (j) => {
     svgs.forEach((svg) => {
       const ln = svg.querySelector('line.hl');
@@ -581,9 +543,9 @@ function attachHover() {
       const a = (2 * Math.PI * j) / D - Math.PI / 2;
       ln.setAttribute('x2', (Math.cos(a) * 100).toFixed(1)); ln.setAttribute('y2', (Math.sin(a) * 100).toFixed(1)); ln.setAttribute('opacity', 0.9);
     });
-    if (j < 0) { $('dimInfo').textContent = 'Hover over a spike to compare one dimension across sentences.'; return; }
-    const vals = R.items.map((it, i) => `${i + 1}: ${unit(it.vecs[layer])[j] >= 0 ? '+' : '−'}${Math.abs(unit(it.vecs[layer])[j]).toFixed(3)}`);
-    $('dimInfo').textContent = `dimension ${j + 1} of ${D} — ` + vals.join(' · ');
+    if (j < 0) { $('dimInfo').textContent = 'Hover over a spike to compare one dimension.'; return; }
+    const f = (x) => (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(3);
+    $('dimInfo').textContent = `dimension ${j + 1} of ${D} — dict. ${f(vecs[0][j])} · ` + vecs.slice(1).map((v, i) => `${i + 1}: ${f(v[j])}`).join(' · ');
   };
   svgs.forEach((svg) => {
     svg.addEventListener('mousemove', (e) => {
@@ -597,25 +559,8 @@ function attachHover() {
 }
 
 $('run').onclick = run;
-$('layer').addEventListener('input', () => { layer = Number($('layer').value); render(); });
-$('head').onchange = render;
-$('hideSp').onchange = render;
-$('playL').onclick = () => {
-  if (playTimer) { clearInterval(playTimer); playTimer = null; $('playL').textContent = '▶ Layers'; return; }
-  if (layer >= R.L) layer = 0;
-  $('playL').textContent = '❚❚ Pause'; render();
-  playTimer = setInterval(() => {
-    if (layer >= R.L) { clearInterval(playTimer); playTimer = null; $('playL').textContent = '▶ Layers'; return; }
-    layer++; render();
-  }, 900);
-};
-document.addEventListener('keydown', (e) => {
-  if (!R || e.target.matches('textarea, input, select')) return;
-  if (e.key === 'ArrowRight' && layer < R.L) { layer++; render(); }
-  else if (e.key === 'ArrowLeft' && layer > 0) { layer--; render(); }
-});
 setStatus('Press Run BERT (the 440 MB model downloads once, then is cached)');
-window.__C = { get R() { return R; }, tokenize: (s) => tokenize(s), loadModel, bert, run };
+window.__C = { get R() { return R; }, tokenize: (s) => tokenize(s), loadModel, bert, run, predictScores, topMatches };
 })();
 </script>
 </body>
