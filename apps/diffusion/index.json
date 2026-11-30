@@ -1,0 +1,40 @@
+{
+ "items": [
+  {
+   "dir": "a-watercolor-painting-of-a-lighthouse-at-sunset-42",
+   "prompt": "a watercolor painting of a lighthouse at sunset",
+   "seed": 42,
+   "steps": 30
+  },
+  {
+   "dir": "a-photograph-of-a-cat-holding-a-cellphone-42",
+   "prompt": "a photograph of a cat holding a cellphone",
+   "seed": 42,
+   "steps": 30
+  },
+  {
+   "dir": "a-photograph-of-two-dogs-sitting-around-campfire-42",
+   "prompt": "a photograph of two dogs sitting around campfire and roasting marshmallows",
+   "seed": 42,
+   "steps": 30
+  },
+  {
+   "dir": "a-drawing-of-two-dogs-sitting-around-campfire-an-42",
+   "prompt": "a drawing of two dogs sitting around campfire and roasting marshmallows",
+   "seed": 42,
+   "steps": 30
+  },
+  {
+   "dir": "a-pastel-of-a-little-cottage-in-the-woods-42",
+   "prompt": "a pastel of a little cottage in the woods",
+   "seed": 42,
+   "steps": 30
+  },
+  {
+   "dir": "an-oil-painting-of-a-horse-and-rider-jumping-ove-42",
+   "prompt": "an oil painting of a horse and rider jumping over a fence",
+   "seed": 42,
+   "steps": 30
+  }
+ ]
+}

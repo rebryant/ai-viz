@@ -92,12 +92,16 @@ button:disabled { opacity: .5; cursor: default; }
 .note { color: var(--muted); font-size: 13px; margin-top: 10px; max-width: 760px; }
 #dimInfo { font-variant-numeric: tabular-nums; }
 @media (max-width: 600px) { header, .wrap { padding-left: 16px; padding-right: 16px; } }
+
+.noteslink { font-size: 13px; padding: 3px 11px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); text-decoration: none; white-space: nowrap; }
+.noteslink:hover { border-color: var(--muted); }
 </style>
 </head>
 <body>
 <header>
   <h1>Context</h1>
   <span class="sub">attention lets the surrounding words change what a word means</span>
+  <a class="noteslink" href="notes/context.html">Usage notes</a>
   <span id="status"><span id="statusText"></span><span id="progress"><i></i></span></span>
 </header>
 

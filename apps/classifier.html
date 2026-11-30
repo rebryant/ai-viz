@@ -80,6 +80,9 @@ body.dragging .wrap { outline: 3px dashed var(--focus); outline-offset: -8px; bo
 .zoombar input[type=range] { width: min(240px, 50vw); accent-color: var(--focus); }
 .zoombar b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .zoombar button { padding: 4px 12px; font-size: 13px; }
+#credit { font-size: 12px; color: var(--muted); margin-top: -4px; }
+#credit:empty { display: none; }
+#credit a { color: inherit; }
 .seen { display: flex; gap: 12px; align-items: center; }
 #seen { width: 112px; height: 112px; border-radius: 6px; image-rendering: pixelated; border: 1px solid var(--line); flex: none; background: var(--line); }
 .seen p { margin: 0; color: var(--muted); font-size: 13px; }
@@ -106,12 +109,16 @@ details.cats summary { cursor: pointer; }
 #catList div { break-inside: avoid; padding: 1px 0; }
 .err { color: var(--accent); white-space: pre-wrap; }
 .empty { color: var(--muted); padding: 30px 0; }
+
+.noteslink { font-size: 13px; padding: 3px 11px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); text-decoration: none; white-space: nowrap; }
+.noteslink:hover { border-color: var(--muted); }
 </style>
 </head>
 <body>
 <header>
   <h1>Classifier</h1>
   <span class="sub">a neural network names what it sees</span>
+  <a class="noteslink" href="notes/classifier.html">Usage notes</a>
   <span id="status"><span id="statusText"></span><span id="progress"><i></i></span></span>
 </header>
 
@@ -136,6 +143,7 @@ details.cats summary { cursor: pointer; }
           <input id="zoom" type="range" min="0" max="1000" value="0" aria-label="zoom">
           <button id="fitBtn">Whole picture</button>
         </div>
+        <div id="credit"></div>
         <div class="seen">
           <canvas id="seen" width="224" height="224" aria-label="the image as the network receives it"></canvas>
           <p><b>What the network sees:</b> only what is inside the square, scaled to
@@ -167,7 +175,13 @@ const MODELS = [
 ];
 const SAMPLE_BASE = 'https://huggingface.co/datasets/Xenova/transformers.js-docs/resolve/main/';
 const SAMPLES = [
-  ['tiger.jpg', 'tiger'], ['corgi.jpg', 'corgi'], ['butterfly.jpg', 'butterfly'], ['cats.jpg', 'cats'],
+  ['tiger.jpg', 'tiger'], ['corgi.jpg', 'corgi'],
+  // Nine breeds in one picture: confusing as a whole, clear when you zoom in on each dog.
+  [{ src: 'https://upload.wikimedia.org/wikipedia/commons/thumb/d/d9/Collage_of_Nine_Dogs.jpg/1280px-Collage_of_Nine_Dogs.jpg',
+     thumb: 'https://upload.wikimedia.org/wikipedia/commons/thumb/d/d9/Collage_of_Nine_Dogs.jpg/330px-Collage_of_Nine_Dogs.jpg',
+     credit: '<a href="https://commons.wikimedia.org/wiki/File:Collage_of_Nine_Dogs.jpg">“Collage of Nine Dogs”</a> from Wikimedia Commons, ' +
+             '<a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>' }, 'nine dogs'],
+  ['butterfly.jpg', 'butterfly'], ['cats.jpg', 'cats'],
   ['bread_small.png', 'bread'], ['house.jpg', 'house'], ['beetle.png', 'beetle'], ['airport.jpg', 'airport'],
   ['city-streets.jpg', 'street'], ['beach.png', 'beach'],
 ];
@@ -226,15 +240,18 @@ async function loadModel() {
 // ---------- the library ----------
 const items = [];   // {id, src, name, own}
 let selected = null, nextId = 0;
-function addItem(src, name, own) {
-  const it = { id: `p${nextId++}`, src, name, own };
+function addItem(src, name, own, extra = {}) {
+  const it = { id: `p${nextId++}`, src, name, own, ...extra };
   items.push(it);
   return it;
 }
-for (const [f, name] of SAMPLES) addItem(SAMPLE_BASE + f, name, false);
+for (const [f, name] of SAMPLES) {
+  if (typeof f === 'string') addItem(SAMPLE_BASE + f, name, false);
+  else addItem(f.src, name, false, { thumb: f.thumb, credit: f.credit });
+}
 function renderThumbs() {
   $('thumbs').innerHTML = items.map((it) => `<button class="thumb${it === selected ? ' sel' : ''}" data-id="${it.id}" title="${esc(it.name)}">
-    <img src="${esc(it.src)}" alt="${esc(it.name)}" loading="lazy">${it.own ? '<span class="tag">yours</span>' : ''}</button>`).join('');
+    <img src="${esc(it.thumb || it.src)}" alt="${esc(it.name)}" loading="lazy">${it.own ? '<span class="tag">yours</span>' : ''}</button>`).join('');
   const own = items.filter((i) => i.own).length;
   $('count').textContent = own ? `${items.length - own} samples + ${own} yours` : `${items.length} samples`;
 }
@@ -402,6 +419,7 @@ function select(it) {
   photo.onload = () => { if (selected !== it) return; fitBox(); layout(); requestClassify(); };
   photo.onerror = () => { $('verdict').innerHTML = ''; $('rows').innerHTML = '<div class="err">That picture could not be loaded.</div>'; };
   photo.alt = it.name; photo.src = it.src;
+  $('credit').innerHTML = it.credit ? 'Photo: ' + it.credit : '';
 }
 
 function splitLabel(l) {

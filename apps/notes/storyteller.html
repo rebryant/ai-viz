@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StoryTeller — usage notes</title>
+<!-- Generated from doc/usage.txt by doc/make_notes.py. Edit usage.txt and rerun the script rather than editing this file. -->
+<style>
+:root { --bg:#f6f4ef; --panel:#fffefb; --ink:#1e1d1b; --muted:#77726a; --line:#e3ded5; --accent:#0072B2;
+  --shadow: 0 1px 2px rgba(40,30,10,.06), 0 4px 16px rgba(40,30,10,.05); }
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#171716; --panel:#20201e; --ink:#ecebe7; --muted:#a29e96; --line:#36342f; --accent:#56B4E9; --shadow:none; }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); }
+body { font: 17px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 28px 24px 48px; }
+nav { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-size: 14px; margin-bottom: 22px; }
+nav a { color: var(--accent); text-decoration: none; }
+nav a:hover { text-decoration: underline; }
+.kicker { font-size: 12px; letter-spacing: .8px; text-transform: uppercase; color: var(--muted); }
+h1 { margin: 4px 0 6px; font: 600 clamp(30px, 5vw, 40px)/1.1 Georgia, "Iowan Old Style", "Palatino Linotype", serif; }
+.open { display: inline-block; margin: 10px 0 20px; padding: 10px 18px; border-radius: 10px; background: var(--accent); color: var(--panel);
+  font-weight: 600; text-decoration: none; }
+.open:hover { filter: brightness(1.08); }
+article { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); padding: 8px 28px 20px; }
+article > p:first-child { font-size: 19px; }
+h2 { font: 600 22px/1.25 Georgia, serif; margin: 26px 0 8px; }
+p { margin: 12px 0; }
+ul { margin: 6px 0; padding-left: 22px; }
+li { margin: 4px 0; }
+li > ul { margin: 2px 0 4px; }
+em { font-style: italic; }
+footer { margin-top: 26px; font-size: 13px; color: var(--muted); }
+@media (max-width: 600px) { main { padding: 20px 16px 40px; } article { padding: 4px 18px 16px; } }
+</style>
+</head>
+<body>
+<main>
+  <nav><a href="../../index.html">← All demos</a> · <a href="analogies.html">Analogies</a> · <a href="context.html">Context</a> · <a href="classifier.html">Classifier</a> · <a href="diffusion.html">Diffusion</a></nav>
+  <div class="kicker">Demo 1 · usage notes</div>
+  <h1>StoryTeller</h1>
+  <a class="open" href="../storyteller.html">Open StoryTeller →</a>
+  <article>
+<p>This demo shows how an LLM generates text from a prompt.  The text is generated as a sequence of <em>tokens</em>, where each token is either a full word, a part of a word, or a grammatical symbol.</p>
+<h2>Basic Operation</h2>
+<ul>
+<li>Click Start and then Play.
+</li>
+<li>You'll see a story being generated one token at a time
+</li>
+<li>On each step, it generates a set of 8 possible next tokens
+<ul>
+<li>The number of choices can be varied with the slider "Top K"
+</li>
+<li>The set of tokens is shown on the right.
+</li>
+<li>Each token has an associated score showing its preference
+</li>
+</ul>
+</li>
+<li>It then randomly chooses one, based on the preferences
+<ul>
+<li>This is demonstrated along the bottom right.
+</li>
+<li>You'll see the colored bars with lengths indicating the preferences of the different choices
+</li>
+<li>It generates a number between 0.0 and 1.0.  This is used to select the token.
+</li>
+</ul>
+</li>
+</ul>
+<h2>Variations</h2>
+<ul>
+<li>You can speed up or slow down the generation with the slider labeled "Speed"
+</li>
+<li>You can run it one step at a time by hitting the "Step" button.  (You may need to hit "Pause" first).
+</li>
+<li>You can back up a step with the "Undo" button, choose a different next token on the right, and then go forward again.
+</li>
+<li>By varying the Temperature, you guide how strongly the focus should be on the most-preferred choices.
+<ul>
+<li>A low temperature means it almost always selects the one with highest preference.
+<ul>
+<li>When you do that, the story doesn't really go anywhere.
+</li>
+</ul>
+</li>
+<li>At a high temperature, all the choices become equal
+<ul>
+<li>When you do that, the story wanders more and often becomes ungrammatical.
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li>The "Seed" controls random number generation.
+<ul>
+<li>Restart the story by hitting the "Start" button.
+</li>
+<li>Rerunning the process with different seeds completely changes the story.
+</li>
+<li>Even changing the seed by 1 makes a big difference.
+</li>
+</ul>
+</li>
+<li>There are three models to choose from
+<ul>
+<li>The default is a small model called TinyStories.
+<ul>
+<li>It was trained using children's books
+</li>
+<li>It's effective for generating simple stories.
+</li>
+</ul>
+</li>
+<li>The other two are larger models
+<ul>
+<li>They have much larger vocabularies
+</li>
+<li>But, the stories don't make much sense.
+</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+  </article>
+  <footer>Created by <a href="https://www.cs.cmu.edu/~bryant" style="color:inherit">Randal E. Bryant</a>.</footer>
+</main>
+</body>
+</html>

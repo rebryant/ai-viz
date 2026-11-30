@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diffusion</title>
+<!--
+  Diffusion — from random noise to a picture, one denoising step at a time.
+
+  Gallery: frames pre-rendered with Stable Diffusion v1.5 by render_diffusion.py (in the repo's top folder),
+  stored under apps/diffusion/<prompt>/ and listed in apps/diffusion/index.json.
+  Live: runs SD-Turbo in the browser (ONNX Runtime Web on WebGPU; models from
+  huggingface.co/schmuell/sd-turbo-ort-web, about 2.5 GB, downloaded once and cached).
+
+  For every step the page shows the image as it currently is (noise being removed) and the model's
+  guess at that step of what the finished picture will be. A slider moves back and forth in time.
+
+  Serve from a web server (GitHub Pages, or python3 -m http.server 8000 in the repo's top folder).
+  URL parameters: ?mode=live   ?prompt=...
+-->
+<style>
+:root {
+  --bg:#f6f4ef; --panel:#fffefb; --ink:#1e1d1b; --muted:#77726a; --faint:#b9b3a9; --line:#e3ded5;
+  --focus:#0072B2; --noise:#E69F00; --accent:#D55E00;
+  --shadow: 0 1px 2px rgba(40,30,10,.06), 0 4px 16px rgba(40,30,10,.05);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg:#171716; --panel:#20201e; --ink:#ecebe7; --muted:#a29e96; --faint:#66625b; --line:#36342f;
+    --focus:#56B4E9; --noise:#E69F00; --accent:#ef8a4c; --shadow:none;
+  }
+}
+:root[data-theme="dark"] {
+  --bg:#171716; --panel:#20201e; --ink:#ecebe7; --muted:#a29e96; --faint:#66625b; --line:#36342f;
+  --focus:#56B4E9; --noise:#E69F00; --accent:#ef8a4c; --shadow:none;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); }
+body { font: 15px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+button, input, select { font: inherit; color: inherit; }
+header { display: flex; align-items: baseline; gap: 16px; padding: 18px 24px 4px; flex-wrap: wrap; }
+header h1 { margin: 0; font: 600 26px/1.1 Georgia, "Iowan Old Style", "Palatino Linotype", serif; }
+header .sub { color: var(--muted); }
+#status { margin-left: auto; color: var(--muted); font-size: 13px; display: flex; gap: 10px; align-items: center; }
+#progress { width: 160px; height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; display: none; }
+#progress > i { display: block; height: 100%; width: 0; background: var(--focus); }
+.wrap { padding: 8px 24px 24px; display: flex; flex-direction: column; gap: 16px; }
+@media (max-width: 600px) { header, .wrap { padding-left: 16px; padding-right: 16px; } }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 16px 20px; min-width: 0; }
+button { padding: 8px 14px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; }
+button.primary { background: var(--focus); border-color: var(--focus); color: var(--panel); font-weight: 600; }
+button:disabled { opacity: .45; cursor: default; }
+input[type=text], input[type=number], select { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.tabs { display: flex; gap: 6px; margin-bottom: 14px; }
+.tabs button { border-radius: 999px; padding: 6px 16px; }
+.tabs button.on { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.chip { padding: 6px 12px; border-radius: 10px; font: 15px/1.3 Georgia, serif; text-align: left; max-width: 340px; }
+.chip.on { border-color: var(--focus); box-shadow: 0 0 0 2px color-mix(in oklab, var(--focus) 30%, transparent); }
+.liveform { display: flex; gap: 10px 14px; flex-wrap: wrap; align-items: end; }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field > span { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
+#livePrompt { width: min(520px, 80vw); }
+#liveSeed { width: 100px; }
+.hint { color: var(--muted); font-size: 13px; margin-top: 10px; }
+.hint code { font-size: 12px; background: color-mix(in oklab, var(--line) 60%, transparent); padding: 1px 5px; border-radius: 4px; }
+pre.cmd { background: color-mix(in oklab, var(--line) 45%, transparent); padding: 10px 12px; border-radius: 8px; overflow: auto; font-size: 13px; }
+.err { color: var(--accent); white-space: pre-wrap; }
+
+#prompt { font: 22px/1.3 Georgia, serif; margin: 0 0 14px; min-height: 1.3em; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; max-width: 1040px; }
+@media (max-width: 700px) { .pair { grid-template-columns: 1fr; } }
+figure { margin: 0; }
+figcaption { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); font-weight: 600; margin-bottom: 6px; display: flex; gap: 8px; }
+figcaption span:last-child { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.frame { position: relative; aspect-ratio: 1; background: var(--line); border-radius: 10px; overflow: hidden; }
+.frame img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.frame .blank { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; color: var(--muted); padding: 20px; font-size: 14px; }
+.timebar, .noise, #explain { max-width: 1040px; }
+.timebar { display: grid; grid-template-columns: auto 1fr auto; gap: 14px; align-items: center; margin-top: 16px; }
+.timebar .btns { display: flex; gap: 6px; }
+.timebar .btns button { padding: 6px 12px; min-width: 40px; }
+#time { width: 100%; accent-color: var(--focus); }
+#stepLabel { font-variant-numeric: tabular-nums; min-width: 9em; text-align: right; }
+.noise { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; margin-top: 10px; font-size: 13px; color: var(--muted); }
+.noise .bar { height: 10px; border-radius: 5px; background: color-mix(in oklab, var(--line) 60%, transparent); overflow: hidden; }
+.noise .bar i { display: block; height: 100%; background: var(--noise); transition: width .2s; }
+#explain { margin-top: 12px; color: var(--muted); font-size: 14px; min-height: 2.6em; max-width: 900px; }
+#explain b { color: var(--ink); font-weight: 600; }
+
+.noteslink { font-size: 13px; padding: 3px 11px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); text-decoration: none; white-space: nowrap; }
+.noteslink:hover { border-color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Diffusion</h1>
+  <span class="sub">from random noise to a picture, one denoising step at a time</span>
+  <a class="noteslink" href="notes/diffusion.html">Usage notes</a>
+  <span id="status"><span id="statusText"></span><span id="progress"><i></i></span></span>
+</header>
+
+<div class="wrap">
+  <section class="panel">
+    <div class="tabs"><button id="tabGallery" class="on">Gallery</button><button id="tabLive">Live</button></div>
+    <div id="gallery">
+      <div class="chips" id="chips"></div>
+      <div id="galleryEmpty" style="display:none">
+        <p>No pre-rendered prompts yet. In the repo’s top folder on your Mac, run for example:</p>
+        <pre class="cmd">python3 render_diffusion.py "a watercolor painting of a lighthouse at sunset"</pre>
+        <p class="hint">See the top of <code>render_diffusion.py</code> for setup. Meanwhile, try the <b>Live</b> tab.</p>
+      </div>
+      <div class="hint" id="galleryInfo"></div>
+    </div>
+    <div id="live" style="display:none">
+      <div class="liveform">
+        <label class="field"><span>Prompt</span><input id="livePrompt" type="text" value="a watercolor painting of a lighthouse at sunset"></label>
+        <label class="field"><span>Steps</span><select id="liveSteps"><option>1</option><option>2</option><option>3</option><option selected>4</option><option>6</option><option>8</option></select></label>
+        <label class="field"><span>Seed</span><input id="liveSeed" type="number" value="12345"></label>
+        <button id="genBtn" class="primary">Generate</button>
+      </div>
+      <div class="hint">Runs <b>SD-Turbo</b> on your own graphics chip (needs a browser with WebGPU, such as Chrome or Safari on a recent Mac).
+        The first time, it downloads about <b>2.5 GB</b>; after that it’s cached. SD-Turbo was trained to work in very few steps, so this timeline is short.</div>
+      <div id="liveErr" class="err"></div>
+    </div>
+  </section>
+
+  <section class="panel" id="viewer" style="display:none">
+    <div id="prompt"></div>
+    <div class="pair">
+      <figure><figcaption><span>The picture now</span><span id="nowNote"></span></figcaption>
+        <div class="frame"><img id="nowImg" alt="the image at this step"><div class="blank" id="nowBlank" style="display:none"></div></div></figure>
+      <figure><figcaption><span>The model’s guess of the finished picture</span><span></span></figcaption>
+        <div class="frame"><img id="predImg" alt="the model's prediction of the final image"><div class="blank" id="predBlank"></div></div></figure>
+    </div>
+    <div class="timebar">
+      <div class="btns"><button id="back" title="Previous step (←)">◀</button><button id="play" title="Play (Space)">▶</button><button id="fwd" title="Next step (→)">▶|</button></div>
+      <input id="time" type="range" min="0" max="0" value="0" aria-label="time">
+      <span id="stepLabel"></span>
+    </div>
+    <div class="noise"><span>noise level</span><span class="bar"><i id="noiseBar"></i></span><span id="noisePct"></span></div>
+    <div id="explain"></div>
+  </section>
+</div>
+
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const params = new URLSearchParams(location.search);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function setStatus(t, p = null) {
+  $('statusText').textContent = t;
+  $('progress').style.display = p == null ? 'none' : 'block';
+  if (p != null) $('progress').firstElementChild.style.width = (100 * p).toFixed(1) + '%';
+}
+
+// Stable Diffusion's noise schedule ("scaled linear", 1000 steps): alphaBar[t] = fraction of signal power left at time t.
+const alphaBar = (() => {
+  const a = [], lo = Math.sqrt(0.00085), hi = Math.sqrt(0.012); let p = 1;
+  for (let i = 0; i < 1000; i++) { const b = (lo + (hi - lo) * i / 999) ** 2; p *= 1 - b; a.push(p); }
+  return a;
+})();
+
+// =====================================================================================
+// Viewer: a sequence of frames, scrubbed with the time slider
+// =====================================================================================
+// seq = { prompt, steps, noisy: [src x (steps+1)], pred: [null, src x steps], noise: [0..1 x (steps+1)], ready }
+let seq = null, playing = false;
+function showSeq(s) {
+  seq = s;
+  $('viewer').style.display = '';
+  $('prompt').textContent = `“${s.prompt}”`;
+  $('time').max = s.steps;
+  setTime(Number($('time').value) > s.steps ? s.steps : Number($('time').value));
+}
+function setTime(k) {
+  if (!seq) return;
+  k = Math.max(0, Math.min(seq.steps, k));
+  $('time').value = k;
+  const now = seq.noisy[k], pred = seq.pred[k];
+  $('nowImg').style.visibility = now ? 'visible' : 'hidden';
+  if (now) $('nowImg').src = now;
+  $('nowBlank').style.display = now ? 'none' : ''; $('nowBlank').textContent = 'not computed yet';
+  $('predImg').style.visibility = pred ? 'visible' : 'hidden';
+  if (pred) $('predImg').src = pred;
+  $('predBlank').style.display = pred ? 'none' : '';
+  $('predBlank').textContent = k === 0 ? 'No guess yet — the model hasn’t looked at the noise.' : 'not computed yet';
+  $('stepLabel').textContent = k === 0 ? `start · 0 of ${seq.steps}` : `step ${k} of ${seq.steps}`;
+  const nz = seq.noise[k];
+  $('noiseBar').style.width = (100 * nz).toFixed(1) + '%';
+  $('noisePct').textContent = (100 * nz).toFixed(nz > 0.995 || nz < 0.005 ? 0 : 1) + '%';
+  $('nowNote').textContent = k === 0 ? 'pure random noise' : k === seq.steps ? 'finished' : '';
+  $('explain').innerHTML = k === 0
+    ? 'The process starts from <b>pure random noise</b>. At each step the network looks at the noisy picture and the prompt, predicts the noise, and removes part of it.'
+    : k === seq.steps
+      ? 'The <b>finished picture</b>: all the noise has been removed. Drag the slider back to watch it emerge.'
+      : `After step ${k}, about <b>${(100 * nz).toFixed(0)}%</b> noise remains. On the right is the network’s current guess of the end result — early guesses are blurry, then details firm up.`;
+}
+$('time').addEventListener('input', () => { stopPlay(); setTime(Number($('time').value)); });
+$('back').onclick = () => { stopPlay(); setTime(Number($('time').value) - 1); };
+$('fwd').onclick = () => { stopPlay(); setTime(Number($('time').value) + 1); };
+function stopPlay() { playing = false; $('play').textContent = '▶'; }
+$('play').onclick = async () => {
+  if (playing) return stopPlay();
+  if (!seq) return;
+  playing = true; $('play').textContent = '❚❚';
+  if (Number($('time').value) >= seq.steps) setTime(0);
+  const dt = Math.max(120, Math.min(900, 6000 / seq.steps));
+  while (playing && Number($('time').value) < seq.steps) {
+    await sleep(dt);
+    if (!playing) break;
+    const k = Number($('time').value) + 1;
+    if (!seq.noisy[k]) { await sleep(200); continue; }   // live mode: wait for the frame
+    setTime(k);
+  }
+  stopPlay();
+};
+addEventListener('keydown', (e) => {
+  if (e.target.matches('input[type=text], input[type=number], select')) return;
+  if (e.key === 'ArrowLeft') { e.preventDefault(); $('back').click(); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); $('fwd').click(); }
+  else if (e.key === ' ') { e.preventDefault(); $('play').click(); }
+});
+
+// =====================================================================================
+// Tabs
+// =====================================================================================
+let mode = 'gallery';
+function setMode(m) {
+  mode = m;
+  $('tabGallery').classList.toggle('on', m === 'gallery'); $('tabLive').classList.toggle('on', m === 'live');
+  $('gallery').style.display = m === 'gallery' ? '' : 'none'; $('live').style.display = m === 'live' ? '' : 'none';
+  if (m === 'gallery' && gallerySeq) showSeq(gallerySeq);
+  if (m === 'live') { if (liveSeq) showSeq(liveSeq); else $('viewer').style.display = 'none'; }
+}
+$('tabGallery').onclick = () => setMode('gallery');
+$('tabLive').onclick = () => setMode('live');
+
+// =====================================================================================
+// Gallery: pre-rendered frames
+// =====================================================================================
+let gallerySeq = null;
+async function loadGallery() {
+  let index = null;
+  try { const r = await fetch('diffusion/index.json', { cache: 'no-cache' }); if (r.ok) index = await r.json(); } catch {}
+  const items = index?.items ?? [];
+  if (!items.length) { $('galleryEmpty').style.display = ''; return; }
+  $('chips').innerHTML = items.map((it, i) => `<button class="chip" data-i="${i}">${esc(it.prompt)}</button>`).join('');
+  $('chips').onclick = (e) => { const b = e.target.closest('.chip'); if (b) openItem(items[Number(b.dataset.i)], b); };
+  const first = items.findIndex((it) => it.prompt === params.get('prompt'));
+  openItem(items[first >= 0 ? first : 0], $('chips').children[first >= 0 ? first : 0]);
+}
+async function openItem(it, btn) {
+  [...$('chips').children].forEach((c) => c.classList.toggle('on', c === btn));
+  const base = `diffusion/${it.dir}/`;
+  const m = await (await fetch(base + 'manifest.json', { cache: 'no-cache' })).json();
+  const ts = m.timesteps;
+  // noise left in the picture after step k (DDIM): sqrt(1 - alphaBar) at the next timestep; none at the end
+  const noise = Array.from({ length: m.steps + 1 }, (_, k) => (k === 0 ? 1 : k < m.steps && ts[k] != null ? Math.sqrt(1 - alphaBar[ts[k]]) : 0));
+  const s = { prompt: m.prompt, steps: m.steps, noisy: m.frames.noisy.map((f) => base + f), pred: m.frames.pred.map((f) => (f ? base + f : null)), noise };
+  for (const src of [...s.noisy, ...s.pred]) if (src) { const im = new Image(); im.src = src; }   // preload for smooth scrubbing
+  $('galleryInfo').textContent = `Stable Diffusion v1.5 · ${m.steps} steps (${m.scheduler}) · seed ${m.seed} · guidance ${m.guidance}`;
+  gallerySeq = s;
+  $('time').value = 0;
+  if (mode === 'gallery') showSeq(s);
+}
+
+// =====================================================================================
+// Live: SD-Turbo in the browser (ONNX Runtime Web + WebGPU)
+// =====================================================================================
+const ORT_URL = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort.webgpu.bundle.min.mjs';
+const TJS_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
+const MODEL_BASE = 'https://huggingface.co/schmuell/sd-turbo-ort-web/resolve/main/';
+const PARTS = [['text', 'text_encoder/model.onnx', 681e6], ['vae', 'vae_decoder/model.onnx', 99e6], ['unet', 'unet/model.onnx', 1733e6]];
+let ort = null, tok = null, sess = null, liveSeq = null, generating = false;
+
+async function fetchCached(url, onProgress) {
+  let cache = null;
+  try { cache = await caches.open('diffusion-models-v1'); } catch {}
+  if (cache) { const hit = await cache.match(url); if (hit) { onProgress(1, 1); return new Uint8Array(await hit.arrayBuffer()); } }
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`HTTP ${r.status} for ${url}`);
+  const total = Number(r.headers.get('content-length')) || 0;
+  let buf = new Uint8Array(total || 1 << 20), off = 0;
+  const rd = r.body.getReader();
+  for (;;) {
+    const { done, value } = await rd.read(); if (done) break;
+    if (off + value.length > buf.length) { const nb = new Uint8Array(Math.max(buf.length * 2, off + value.length)); nb.set(buf); buf = nb; }
+    buf.set(value, off); off += value.length; onProgress(off, total || off);
+  }
+  buf = buf.subarray(0, off);
+  if (cache) { try { await cache.put(url, new Response(buf)); } catch (e) { console.warn('could not cache', url, e); } }
+  return buf;
+}
+async function loadLive() {
+  if (sess) return;
+  if (!navigator.gpu || !(await navigator.gpu.requestAdapter())) throw new Error('This browser has no WebGPU, which the live mode needs. Try a recent Chrome or Safari, or use the Gallery.');
+  setStatus('Loading ONNX Runtime…');
+  ort = await import(ORT_URL);
+  const T = await import(TJS_URL);
+  tok = await T.AutoTokenizer.from_pretrained('Xenova/clip-vit-base-patch16');
+  tok.pad_token_id = 0;   // SD-Turbo pads with "!" (id 0)
+  const done = {}, totalAll = PARTS.reduce((a, p) => a + p[2], 0);
+  const s = {};
+  for (const [key, path, est] of PARTS) {
+    const bytes = await fetchCached(MODEL_BASE + path, (a, b) => {
+      done[key] = (a / b) * est;
+      const got = Object.values(done).reduce((x, y) => x + y, 0);
+      setStatus(`Downloading SD-Turbo — ${(got / 1e9).toFixed(2)} / ${(totalAll / 1e9).toFixed(1)} GB`, got / totalAll);
+    });
+    setStatus(`Preparing ${key === 'unet' ? 'the denoising network' : key === 'vae' ? 'the image decoder' : 'the text encoder'}…`);
+    s[key] = await ort.InferenceSession.create(bytes, { executionProviders: ['webgpu'] });
+  }
+  sess = s;
+  setStatus('SD-Turbo ready');
+}
+
+// seeded normal random numbers (mulberry32 + Box–Muller)
+function makeRandn(seed) {
+  let st = seed >>> 0;
+  const rnd = () => { let t = (st = (st + 0x6D2B79F5) >>> 0); t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  return (n) => {
+    const a = new Float32Array(n);
+    for (let i = 0; i < n; i += 2) {
+      const u = Math.max(rnd(), 1e-12), v = rnd(), r = Math.sqrt(-2 * Math.log(u));
+      a[i] = r * Math.cos(2 * Math.PI * v); if (i + 1 < n) a[i + 1] = r * Math.sin(2 * Math.PI * v);
+    }
+    return a;
+  };
+}
+const toCanvas = document.createElement('canvas');
+function imageURL(chw, H, W) {
+  toCanvas.width = W; toCanvas.height = H;
+  const ctx = toCanvas.getContext('2d'), im = ctx.createImageData(W, H), P = H * W;
+  for (let i = 0; i < P; i++) {
+    for (let c = 0; c < 3; c++) im.data[i * 4 + c] = Math.max(0, Math.min(255, Math.round((chw[c * P + i] + 1) * 127.5)));
+    im.data[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(im, 0, 0);
+  return toCanvas.toDataURL('image/jpeg', 0.9);
+}
+async function decode(lat, scale) {
+  const M = lat.length, d = new Float32Array(M);
+  for (let i = 0; i < M; i++) d[i] = (lat[i] * scale) / 0.18215;   // the VAE's latent scaling factor
+  const o = await sess.vae.run({ latent_sample: new ort.Tensor('float32', d, [1, 4, 64, 64]) });
+  return imageURL(o.sample.data, o.sample.dims[2], o.sample.dims[3]);
+}
+async function generate() {
+  if (generating) return;
+  generating = true; $('genBtn').disabled = true; $('liveErr').textContent = '';
+  try {
+    await loadLive();
+    const prompt = $('livePrompt').value.trim() || 'a photo of a cat';
+    const steps = Number($('liveSteps').value), seed = Number($('liveSeed').value) >>> 0;
+    // timesteps spread evenly from 999 down ("trailing" spacing), e.g. 4 steps: 999, 749, 499, 249
+    const ts = []; for (let k = 1000; k > 0.5; k -= 1000 / steps) ts.push(Math.round(k) - 1);
+    const sigma = (t) => Math.sqrt((1 - alphaBar[t]) / alphaBar[t]);
+    const sig = [...ts.map(sigma), 0];
+    const noiseFrac = (s) => s / Math.sqrt(1 + s * s);
+    const s = { prompt, steps, noisy: Array(steps + 1).fill(null), pred: Array(steps + 1).fill(null), noise: sig.map(noiseFrac) };
+    liveSeq = s; $('time').value = 0; showSeq(s);
+
+    setStatus('Reading the prompt…');
+    const { input_ids } = await tok(prompt, { padding: 'max_length', max_length: 77, truncation: true, return_tensor: false });
+    const te = await sess.text.run({ input_ids: new ort.Tensor('int32', Int32Array.from(input_ids), [1, 77]) });
+    const hidden = te.last_hidden_state;
+
+    const randn = makeRandn(seed), M = 4 * 64 * 64;
+    let x = randn(M); for (let i = 0; i < M; i++) x[i] *= sig[0];
+    s.noisy[0] = await decode(x, 1 / Math.sqrt(sig[0] ** 2 + 1));
+    if (liveSeq === s) setTime(0);
+    for (let k = 0; k < steps; k++) {
+      setStatus(`Denoising step ${k + 1} of ${steps}…`, k / steps);
+      const c = 1 / Math.sqrt(sig[k] ** 2 + 1), xin = new Float32Array(M);
+      for (let i = 0; i < M; i++) xin[i] = x[i] * c;
+      const o = await sess.unet.run({
+        sample: new ort.Tensor('float32', xin, [1, 4, 64, 64]),
+        timestep: new ort.Tensor('int64', BigInt64Array.from([BigInt(ts[k])]), [1]),
+        encoder_hidden_states: hidden,
+      });
+      const eps = o.out_sample.data;                       // the network's estimate of the noise
+      const x0 = new Float32Array(M);
+      for (let i = 0; i < M; i++) x0[i] = x[i] - sig[k] * eps[i];   // remove all of it: the guess of the final picture
+      s.pred[k + 1] = await decode(x0, 1);
+      // next state: the guess plus a smaller amount of fresh noise (none after the last step)
+      const z = randn(M);
+      for (let i = 0; i < M; i++) x[i] = x0[i] + sig[k + 1] * z[i];
+      s.noisy[k + 1] = k + 1 === steps ? s.pred[k + 1] : await decode(x, 1 / Math.sqrt(sig[k + 1] ** 2 + 1));
+      if (liveSeq === s && !playing) setTime(k + 1);
+    }
+    setStatus('SD-Turbo · done');
+  } catch (e) {
+    console.error(e); $('liveErr').textContent = String(e?.message || e); setStatus('Error');
+  } finally { generating = false; $('genBtn').disabled = false; }
+}
+$('genBtn').onclick = generate;
+$('livePrompt').addEventListener('keydown', (e) => { if (e.key === 'Enter') generate(); });
+
+// =====================================================================================
+if (params.get('prompt') && params.get('mode') === 'live') $('livePrompt').value = params.get('prompt');
+setMode(params.get('mode') === 'live' ? 'live' : 'gallery');
+setStatus('');
+loadGallery().catch((e) => { console.error(e); $('galleryEmpty').style.display = ''; });
+window.__D = { get seq() { return seq; }, setTime, generate, showSeq };
+</script>
+</body>
+</html>
