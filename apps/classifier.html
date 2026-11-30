@@ -9,7 +9,8 @@
 
   Runs an ImageNet image classifier in the browser (transformers.js / ONNX Runtime Web) and lists
   its ten most likely labels out of the 1,000 ImageNet categories, with their softmax probabilities.
-  Also shows the small square image the network actually receives after resizing and cropping.
+  A square viewfinder over the picture chooses what the network sees: drag it to pan, zoom with the
+  slider or scroll wheel. The square is scaled to the network's input size (224 x 224) and classified.
 
   Pick a picture from the sample library, or add your own (button, drag and drop, or paste);
   your pictures stay in your browser and are never uploaded.
@@ -45,7 +46,7 @@ header .sub { color: var(--muted); }
 #progress { width: 140px; height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; display: none; }
 #progress > i { display: block; height: 100%; width: 0; background: var(--focus); transition: width .2s; }
 .wrap { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 16px; padding: 8px 24px 24px; align-items: start; }
-@media (max-width: 900px) { .wrap { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .wrap { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 600px) { header, .wrap { padding-left: 16px; padding-right: 16px; } }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 18px 20px; min-width: 0; }
 .panel h2 { margin: 0 0 12px; font-size: 12px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); font-weight: 600; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
@@ -66,9 +67,19 @@ select { padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; ba
 body.dragging .wrap { outline: 3px dashed var(--focus); outline-offset: -8px; border-radius: 16px; }
 
 .view { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 22px; align-items: start; }
-@media (max-width: 1100px) { .view { grid-template-columns: 1fr; } }
-.pic { display: flex; flex-direction: column; gap: 12px; }
-#photo { width: 100%; max-height: 460px; object-fit: contain; border-radius: 10px; background: var(--line); display: block; }
+@media (max-width: 1100px) { .view { grid-template-columns: minmax(0, 1fr); } }
+.pic { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+#stage { width: 100%; min-width: 0; overflow: hidden; display: flex; justify-content: center; background: var(--line); border-radius: 10px; min-height: 120px; }
+#frame { position: relative; overflow: hidden; touch-action: none; cursor: crosshair; user-select: none; border-radius: 10px; }
+#photo { display: block; pointer-events: none; }
+#box { position: absolute; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.5), 0 0 0 9999px rgba(0,0,0,.45); cursor: move; }
+#box::before, #box::after { content: ""; position: absolute; left: 50%; top: 50%; background: rgba(255,255,255,.8); }
+#box::before { width: 14px; height: 2px; margin: -1px 0 0 -7px; }
+#box::after { width: 2px; height: 14px; margin: -7px 0 0 -1px; }
+.zoombar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-size: 14px; color: var(--muted); }
+.zoombar input[type=range] { width: min(240px, 50vw); accent-color: var(--focus); }
+.zoombar b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.zoombar button { padding: 4px 12px; font-size: 13px; }
 .seen { display: flex; gap: 12px; align-items: center; }
 #seen { width: 112px; height: 112px; border-radius: 6px; image-rendering: pixelated; border: 1px solid var(--line); flex: none; background: var(--line); }
 .seen p { margin: 0; color: var(--muted); font-size: 13px; }
@@ -119,11 +130,17 @@ details.cats summary { cursor: pointer; }
   <main class="panel">
     <div class="view">
       <div class="pic">
-        <img id="photo" alt="">
+        <div id="stage"><div id="frame"><img id="photo" alt="" crossorigin="anonymous" draggable="false"><div id="box"></div></div></div>
+        <div class="zoombar">
+          <span>Zoom <b id="zoomOut">1×</b></span>
+          <input id="zoom" type="range" min="0" max="1000" value="0" aria-label="zoom">
+          <button id="fitBtn">Whole picture</button>
+        </div>
         <div class="seen">
           <canvas id="seen" width="224" height="224" aria-label="the image as the network receives it"></canvas>
-          <p><b>What the network actually sees:</b> the picture shrunk and cropped to a small square
-          (<span id="seenSize">224 × 224</span> pixels), as three grids of numbers for red, green and blue.</p>
+          <p><b>What the network sees:</b> only what is inside the square, scaled to
+          <span id="seenSize">224 × 224</span> pixels — three grids of numbers for red, green and blue.
+          Drag the square to pan; use the slider or scroll wheel to zoom.</p>
         </div>
       </div>
       <div>
@@ -246,45 +263,145 @@ addEventListener('paste', (e) => {
   if (files.length) addFiles(files);
 });
 
+// ---------- the viewfinder ----------
+// box = the square (in the photo's own pixels) that gets scaled to the network's input size.
+const photo = $('photo'), frame = $('frame'), boxEl = $('box');
+let box = null, scale = 1;          // scale = displayed pixels per photo pixel
+const W0 = () => photo.naturalWidth, H0 = () => photo.naturalHeight;
+const maxSide = () => Math.min(W0(), H0());
+const MAX_ZOOM = 8;                  // smallest square = 1/8 of the shorter side
+const minSide = () => Math.max(8, maxSide() / MAX_ZOOM);
+function clampBox() {
+  box.s = Math.min(maxSide(), Math.max(minSide(), box.s));
+  box.x = Math.min(W0() - box.s, Math.max(0, box.x));
+  box.y = Math.min(H0() - box.s, Math.max(0, box.y));
+}
+function fitBox() { const s = maxSide(); box = { s, x: (W0() - s) / 2, y: (H0() - s) / 2 }; }
+function layout() {
+  if (!box) return;
+  const avail = $('stage').clientWidth, maxH = Math.min(520, innerHeight * 0.6);
+  scale = Math.min(avail / W0(), maxH / H0());
+  photo.style.width = W0() * scale + 'px'; photo.style.height = H0() * scale + 'px';
+  drawBox();
+}
+function drawBox() {
+  boxEl.style.left = box.x * scale + 'px'; boxEl.style.top = box.y * scale + 'px';
+  boxEl.style.width = boxEl.style.height = box.s * scale + 'px';
+  const z = maxSide() / box.s;
+  $('zoomOut').textContent = (z < 10 ? z.toFixed(1) : z.toFixed(0)) + '×';
+  $('zoom').value = Math.round(1000 * Math.log(z) / Math.log(maxSide() / minSide()));
+}
+function zoomTo(side, cx = box.x + box.s / 2, cy = box.y + box.s / 2) {
+  box.s = side; clampBox();
+  box.x = cx - box.s / 2; box.y = cy - box.s / 2; clampBox();
+  drawBox(); requestClassify();
+}
+new ResizeObserver(layout).observe($('stage'));
+$('zoom').addEventListener('input', () => {
+  if (!box) return;
+  const t = Number($('zoom').value) / 1000;
+  zoomTo(maxSide() / Math.pow(maxSide() / minSide(), t));
+});
+$('fitBtn').onclick = () => { if (box) { fitBox(); drawBox(); requestClassify(); } };
+frame.addEventListener('wheel', (e) => {
+  if (!box) return;
+  e.preventDefault();
+  const r = frame.getBoundingClientRect();
+  const px = (e.clientX - r.left) / scale, py = (e.clientY - r.top) / scale;
+  const f = Math.exp(e.deltaY * 0.0015), old = box.s, ns = Math.min(maxSide(), Math.max(minSide(), old * f));
+  // keep the point under the cursor fixed
+  const cx = px + (box.x + old / 2 - px) * ns / old, cy = py + (box.y + old / 2 - py) * ns / old;
+  zoomTo(ns, cx, cy);
+}, { passive: false });
+let drag = null;
+frame.addEventListener('pointerdown', (e) => {
+  if (!box) return;
+  const r = frame.getBoundingClientRect();
+  const px = (e.clientX - r.left) / scale, py = (e.clientY - r.top) / scale;
+  const inside = px >= box.x && px <= box.x + box.s && py >= box.y && py <= box.y + box.s;
+  if (!inside) { box.x = px - box.s / 2; box.y = py - box.s / 2; clampBox(); drawBox(); requestClassify(); }
+  drag = { dx: px - box.x, dy: py - box.y };
+  frame.setPointerCapture(e.pointerId);
+});
+frame.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const r = frame.getBoundingClientRect();
+  box.x = (e.clientX - r.left) / scale - drag.dx; box.y = (e.clientY - r.top) / scale - drag.dy;
+  clampBox(); drawBox(); requestClassify();
+});
+const endDrag = () => { drag = null; };
+frame.addEventListener('pointerup', endDrag); frame.addEventListener('pointercancel', endDrag);
+
 // ---------- classification ----------
-const cache = new Map();   // `${model}|${item}` -> result
-let ticket = 0;
-async function classify(it) {
+function inputSize() {
+  const ip = proc.image_processor ?? proc, c = ip.config ?? ip;
+  return c.crop_size?.height ?? c.size?.height ?? c.size?.shortest_edge ?? 224;
+}
+const crop = document.createElement('canvas');
+// Scale the square to the network's input size and turn it into normalized red/green/blue grids.
+function boxToTensor(N) {
+  crop.width = crop.height = N;
+  const ctx = crop.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(photo, box.x, box.y, box.s, box.s, 0, 0, N, N);
+  let px;
+  try { px = ctx.getImageData(0, 0, N, N).data; }
+  catch { throw new Error('The browser won’t let this page read the pixels of that picture (it comes from another site without permission).'); }
+  const ip = proc.image_processor ?? proc, c = ip.config ?? ip;
+  const mean = [].concat(ip.image_mean ?? c.image_mean ?? [0, 0, 0]), std = [].concat(ip.image_std ?? c.image_std ?? [1, 1, 1]);
+  const norm = (ip.do_normalize ?? c.do_normalize) !== false;
+  const out = new Float32Array(3 * N * N), plane = N * N;
+  for (let i = 0; i < plane; i++) for (let ch = 0; ch < 3; ch++) {
+    const v = px[i * 4 + ch] / 255;
+    out[ch * plane + i] = norm ? (v - (mean[ch] ?? mean[0])) / (std[ch] ?? std[0]) : v;
+  }
+  return new T.Tensor('float32', out, [1, 3, N, N]);
+}
+async function classifyBox() {
   await loadModel();
-  const key = loadedKey + '|' + it.id;
-  if (cache.has(key)) return cache.get(key);
-  const image = await T.RawImage.read(it.src);
+  const N = inputSize();
   const t0 = performance.now();
-  const inputs = await proc(image);
-  const out = await net(inputs);
+  const pixel_values = boxToTensor(N);
+  const out = await net({ pixel_values });
   const ms = performance.now() - t0;
   const z = Array.from(out.logits.data, Number);
   const mx = Math.max(...z);
   const e = z.map((x) => Math.exp(x - mx)), s = e.reduce((a, b) => a + b, 0);
   const p = e.map((x) => x / s);
   const top = p.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0]).slice(0, 10);
-  const pv = inputs.pixel_values;
-  const res = { top, n: p.length, ms, seen: { data: Float32Array.from(pv.data), dims: pv.dims.slice() }, w: image.width, h: image.height };
-  cache.set(key, res);
-  return res;
+  const seen = $('seen'); seen.width = seen.height = N; seen.getContext('2d').drawImage(crop, 0, 0);
+  $('seenSize').textContent = `${N} × ${N}`;
+  return { top, n: p.length, ms };
+}
+// Classify the current square; while one run is in progress, remember only the latest request.
+let running = false, pending = false;
+function requestClassify() { pending = true; if (!running) pump(); }
+async function pump() {
+  running = true;
+  try {
+    while (pending) {
+      pending = false;
+      const it = selected;
+      try {
+        const r = await classifyBox();
+        if (it === selected) render(r);
+      } catch (e) {
+        console.error(e);
+        $('verdict').innerHTML = '';
+        $('rows').innerHTML = `<div class="err">${esc(String(e?.message || e))}</div>`;
+        setStatus('Error');
+      }
+    }
+  } finally { running = false; }
 }
 
-async function select(it) {
+function select(it) {
   selected = it; renderThumbs();
-  $('photo').src = it.src; $('photo').alt = it.name;
-  const my = ++ticket;
+  box = null;
   $('verdict').innerHTML = '<small>Looking…</small>';
-  try {
-    const r = await classify(it);
-    if (my !== ticket) return;
-    render(r);
-  } catch (e) {
-    if (my !== ticket) return;
-    console.error(e);
-    $('verdict').innerHTML = '';
-    $('rows').innerHTML = `<div class="err">${esc(String(e?.message || e))}</div>`;
-    setStatus('Error');
-  }
+  photo.onload = () => { if (selected !== it) return; fitBox(); layout(); requestClassify(); };
+  photo.onerror = () => { $('verdict').innerHTML = ''; $('rows').innerHTML = '<div class="err">That picture could not be loaded.</div>'; };
+  photo.alt = it.name; photo.src = it.src;
 }
 
 function splitLabel(l) {
@@ -308,27 +425,6 @@ function render(r) {
     <span></span><span class="bar"><i style="width:${(Math.max(0, rest) * 100).toFixed(2)}%"></i></span></div>`;
   $('rows').innerHTML = html;
   $('timing').textContent = `${Math.round(r.ms)} ms`;
-  drawSeen(r.seen);
-}
-
-// Undo the processor's normalization to show the network's input as a picture.
-function drawSeen({ data, dims }) {
-  const [, C, H, W] = dims, cv = $('seen');
-  cv.width = W; cv.height = H;
-  $('seenSize').textContent = `${W} × ${H}`;
-  const ip = proc.image_processor ?? proc;
-  const mean = [].concat(ip.image_mean ?? ip.config?.image_mean ?? [0, 0, 0]);
-  const std = [].concat(ip.image_std ?? ip.config?.image_std ?? [1, 1, 1]);
-  const ctx = cv.getContext('2d'), img = ctx.createImageData(W, H), plane = H * W;
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const o = y * W + x;
-    for (let c = 0; c < 3; c++) {
-      const v = data[(C === 1 ? 0 : c) * plane + o] * (std[c] ?? std[0]) + (mean[c] ?? mean[0]);
-      img.data[o * 4 + c] = Math.max(0, Math.min(255, Math.round(v * 255)));
-    }
-    img.data[o * 4 + 3] = 255;
-  }
-  ctx.putImageData(img, 0, 0);
 }
 
 // ---------- category list ----------
@@ -339,11 +435,11 @@ function renderCats() {
 }
 $('catFilter').addEventListener('input', renderCats);
 
-$('model').onchange = () => { if (selected) select(selected); else loadModel().catch((e) => setStatus('Error: ' + e.message)); };
+$('model').onchange = () => { if (box) requestClassify(); else loadModel().catch((e) => setStatus('Error: ' + e.message)); };
 renderThumbs();
 setStatus('Choose a picture (the network downloads once, then the browser caches it)');
 select(items[0]);
-window.__X = { items, get selected() { return selected; }, classify, select, get labels() { return labels; } };
+window.__X = { items, get selected() { return selected; }, select, get labels() { return labels; }, get box() { return box; }, zoomTo, get busy() { return running || pending; } };
 </script>
 </body>
 </html>
