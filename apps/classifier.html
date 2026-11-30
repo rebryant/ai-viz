@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Classifier</title>
+<!--
+  Classifier — a neural network names what it sees.
+
+  Runs an ImageNet image classifier in the browser (transformers.js / ONNX Runtime Web) and lists
+  its ten most likely labels out of the 1,000 ImageNet categories, with their softmax probabilities.
+  Also shows the small square image the network actually receives after resizing and cropping.
+
+  Pick a picture from the sample library, or add your own (button, drag and drop, or paste);
+  your pictures stay in your browser and are never uploaded.
+
+  Serve from a local web server so the browser can cache the model:
+      python3 -m http.server 8000      # then open http://localhost:8000/classifier.html
+  URL parameters: ?model=<hf-repo-id>&dtype=<q8|fp32|...>   ?local=<dir/> (load models from a local folder)
+-->
+<style>
+:root {
+  --bg:#f6f4ef; --panel:#fffefb; --ink:#1e1d1b; --muted:#77726a; --faint:#b9b3a9; --line:#e3ded5;
+  --focus:#0072B2; --bar:#0072B2; --other:#cfc8bc; --accent:#D55E00;
+  --shadow: 0 1px 2px rgba(40,30,10,.06), 0 4px 16px rgba(40,30,10,.05);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg:#171716; --panel:#20201e; --ink:#ecebe7; --muted:#a29e96; --faint:#66625b; --line:#36342f;
+    --focus:#56B4E9; --bar:#56B4E9; --other:#4a443b; --accent:#ef8a4c; --shadow:none;
+  }
+}
+:root[data-theme="dark"] {
+  --bg:#171716; --panel:#20201e; --ink:#ecebe7; --muted:#a29e96; --faint:#66625b; --line:#36342f;
+  --focus:#56B4E9; --bar:#56B4E9; --other:#4a443b; --accent:#ef8a4c; --shadow:none;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); }
+body { font: 15px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+button, input, select { font: inherit; color: inherit; }
+header { display: flex; align-items: baseline; gap: 16px; padding: 18px 24px 4px; flex-wrap: wrap; }
+header h1 { margin: 0; font: 600 26px/1.1 Georgia, "Iowan Old Style", "Palatino Linotype", serif; }
+header .sub { color: var(--muted); }
+#status { margin-left: auto; color: var(--muted); font-size: 13px; display: flex; gap: 10px; align-items: center; }
+#progress { width: 140px; height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; display: none; }
+#progress > i { display: block; height: 100%; width: 0; background: var(--focus); transition: width .2s; }
+.wrap { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 16px; padding: 8px 24px 24px; align-items: start; }
+@media (max-width: 900px) { .wrap { grid-template-columns: 1fr; } }
+@media (max-width: 600px) { header, .wrap { padding-left: 16px; padding-right: 16px; } }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 18px 20px; min-width: 0; }
+.panel h2 { margin: 0 0 12px; font-size: 12px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); font-weight: 600; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.panel h2 .r { margin-left: auto; text-transform: none; letter-spacing: 0; font-weight: 400; }
+button { padding: 8px 14px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel); cursor: pointer; }
+button.primary { background: var(--focus); border-color: var(--focus); color: var(--panel); font-weight: 600; }
+select { padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); max-width: 100%; }
+.field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 14px; }
+.field > span { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
+
+.thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 8px; }
+.thumb { padding: 0; border: 2px solid transparent; border-radius: 9px; overflow: hidden; aspect-ratio: 1; background: var(--line); position: relative; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb.sel { border-color: var(--focus); box-shadow: 0 0 0 2px color-mix(in oklab, var(--focus) 30%, transparent); }
+.thumb .tag { position: absolute; left: 4px; bottom: 4px; font-size: 10px; padding: 0 5px; border-radius: 4px; background: rgba(0,0,0,.55); color: #fff; }
+.add { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+.add small { color: var(--muted); font-size: 12px; }
+body.dragging .wrap { outline: 3px dashed var(--focus); outline-offset: -8px; border-radius: 16px; }
+
+.view { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 22px; align-items: start; }
+@media (max-width: 1100px) { .view { grid-template-columns: 1fr; } }
+.pic { display: flex; flex-direction: column; gap: 12px; }
+#photo { width: 100%; max-height: 460px; object-fit: contain; border-radius: 10px; background: var(--line); display: block; }
+.seen { display: flex; gap: 12px; align-items: center; }
+#seen { width: 112px; height: 112px; border-radius: 6px; image-rendering: pixelated; border: 1px solid var(--line); flex: none; background: var(--line); }
+.seen p { margin: 0; color: var(--muted); font-size: 13px; }
+.seen p b { color: var(--ink); font-weight: 600; }
+
+.rows { display: flex; flex-direction: column; gap: 5px; }
+.row { display: grid; grid-template-columns: 20px minmax(0, 1fr) 62px; gap: 4px 10px; align-items: center; }
+.row .rk { color: var(--faint); font-size: 12px; text-align: right; }
+.row .lab { font: 17px/1.25 Georgia, serif; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .lab small { font: 12px ui-sans-serif, system-ui, sans-serif; color: var(--muted); margin-left: 6px; }
+.row .pct { text-align: right; font-variant-numeric: tabular-nums; }
+.row .bar { grid-column: 2 / 3; height: 10px; border-radius: 3px; background: color-mix(in oklab, var(--line) 55%, transparent); overflow: hidden; }
+.row .bar i { display: block; height: 100%; border-radius: 3px; background: var(--bar); transition: width .35s ease; }
+.row.first .lab { font-weight: 700; }
+.row.other .lab { font: 14px ui-sans-serif, system-ui, sans-serif; color: var(--muted); }
+.row.other .bar i { background: repeating-linear-gradient(45deg, var(--other) 0 6px, transparent 6px 10px); }
+#verdict { font: 22px/1.3 Georgia, serif; margin: 0 0 14px; min-height: 1.3em; }
+#verdict small { display: block; font: 13px ui-sans-serif, system-ui, sans-serif; color: var(--muted); margin-top: 4px; }
+.note { color: var(--muted); font-size: 13px; margin-top: 14px; }
+details.cats { margin-top: 10px; color: var(--muted); font-size: 13px; }
+details.cats summary { cursor: pointer; }
+#catFilter { margin: 8px 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); width: min(320px, 100%); }
+#catList { columns: 3 180px; column-gap: 18px; max-height: 300px; overflow: auto; color: var(--ink); font-size: 13px; }
+#catList div { break-inside: avoid; padding: 1px 0; }
+.err { color: var(--accent); white-space: pre-wrap; }
+.empty { color: var(--muted); padding: 30px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Classifier</h1>
+  <span class="sub">a neural network names what it sees</span>
+  <span id="status"><span id="statusText"></span><span id="progress"><i></i></span></span>
+</header>
+
+<div class="wrap">
+  <aside class="panel">
+    <label class="field"><span>Network</span><select id="model"></select></label>
+    <h2>Pictures <span class="r" id="count"></span></h2>
+    <div class="thumbs" id="thumbs"></div>
+    <div class="add">
+      <button id="addBtn">Add your own pictures…</button>
+      <small>Or drag pictures onto the page, or paste one. They stay in your browser — nothing is uploaded.</small>
+      <input id="file" type="file" accept="image/*" multiple hidden>
+    </div>
+  </aside>
+
+  <main class="panel">
+    <div class="view">
+      <div class="pic">
+        <img id="photo" alt="">
+        <div class="seen">
+          <canvas id="seen" width="224" height="224" aria-label="the image as the network receives it"></canvas>
+          <p><b>What the network actually sees:</b> the picture shrunk and cropped to a small square
+          (<span id="seenSize">224 × 224</span> pixels), as three grids of numbers for red, green and blue.</p>
+        </div>
+      </div>
+      <div>
+        <h2>Top ten guesses <span class="r" id="timing"></span></h2>
+        <div id="verdict"></div>
+        <div class="rows" id="rows"><div class="empty">Choose a picture.</div></div>
+        <div class="note">Percentages are the network’s softmax probabilities. It can only choose among the
+          <span id="ncat">1,000</span> categories it was trained on, so a picture of something else gets
+          the nearest things it knows.</div>
+        <details class="cats"><summary>See all the categories</summary>
+          <input id="catFilter" type="text" placeholder="Filter, e.g. dog" aria-label="filter categories">
+          <div id="catList"></div>
+        </details>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script type="module">
+const TJS_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
+const MODELS = [
+  { label: 'ConvNeXt-Tiny · 29 MB', id: 'Xenova/convnext-tiny-224', dtype: 'q8' },
+  { label: 'Vision Transformer (ViT-Base) · 88 MB', id: 'Xenova/vit-base-patch16-224', dtype: 'q8' },
+];
+const SAMPLE_BASE = 'https://huggingface.co/datasets/Xenova/transformers.js-docs/resolve/main/';
+const SAMPLES = [
+  ['tiger.jpg', 'tiger'], ['corgi.jpg', 'corgi'], ['butterfly.jpg', 'butterfly'], ['cats.jpg', 'cats'],
+  ['bread_small.png', 'bread'], ['house.jpg', 'house'], ['beetle.png', 'beetle'], ['airport.jpg', 'airport'],
+  ['city-streets.jpg', 'street'], ['beach.png', 'beach'],
+];
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const params = new URLSearchParams(location.search);
+function setStatus(t, p = null) {
+  $('statusText').textContent = t;
+  $('progress').style.display = p == null ? 'none' : 'block';
+  if (p != null) $('progress').firstElementChild.style.width = (100 * p).toFixed(1) + '%';
+}
+const fmtPct = (p) => { const v = 100 * p; return v >= 10 ? v.toFixed(0) + '%' : v >= 1 ? v.toFixed(1) + '%' : v >= 0.01 ? v.toFixed(2) + '%' : '<0.01%'; };
+
+// ---------- models ----------
+const qModel = params.get('model');
+if (qModel && !MODELS.some((m) => m.id === qModel)) MODELS.push({ label: qModel, id: qModel, dtype: params.get('dtype') || 'q8' });
+MODELS.forEach((m, i) => $('model').add(new Option(m.label, String(i))));
+if (qModel) $('model').value = String(MODELS.findIndex((m) => m.id === qModel));
+
+let T = null, proc = null, net = null, labels = [], loadedKey = '', loading = null;
+async function loadModel() {
+  const m = MODELS[Number($('model').value)], key = m.id + '|' + m.dtype;
+  if (key === loadedKey) return;
+  if (loading && loading.key === key) return loading.p;
+  const p = (async () => {
+    if (!T) {
+      setStatus('Loading transformers.js…');
+      T = await import(TJS_URL);
+      const local = params.get('local');
+      if (local) { T.env.localModelPath = local; T.env.allowRemoteModels = false; T.env.allowLocalModels = true; }
+    }
+    const files = {};
+    const progress_callback = (e) => {
+      if (e.status === 'progress' && e.total) {
+        files[e.file] = [e.loaded, e.total];
+        let a = 0, b = 0; for (const [l, t] of Object.values(files)) { a += l; b += t; }
+        setStatus(`Downloading ${m.id} — ${(a / 1e6).toFixed(1)} / ${(b / 1e6).toFixed(1)} MB`, a / b);
+      }
+    };
+    setStatus(`Loading ${m.id}…`, 0);
+    const pr = await T.AutoProcessor.from_pretrained(m.id, { progress_callback });
+    const nt = await T.AutoModelForImageClassification.from_pretrained(m.id, { dtype: m.dtype, device: 'wasm', progress_callback });
+    const id2label = nt.config.id2label;
+    const n = Object.keys(id2label).length;
+    proc = pr; net = nt; labels = Array.from({ length: n }, (_, i) => String(id2label[i] ?? id2label[String(i)] ?? `class ${i}`));
+    loadedKey = key;
+    setStatus(`${m.id} · ${n.toLocaleString()} categories`);
+    $('ncat').textContent = n.toLocaleString();
+    renderCats();
+  })();
+  loading = { key, p };
+  try { await p; } finally { if (loading && loading.p === p) loading = null; }
+}
+
+// ---------- the library ----------
+const items = [];   // {id, src, name, own}
+let selected = null, nextId = 0;
+function addItem(src, name, own) {
+  const it = { id: `p${nextId++}`, src, name, own };
+  items.push(it);
+  return it;
+}
+for (const [f, name] of SAMPLES) addItem(SAMPLE_BASE + f, name, false);
+function renderThumbs() {
+  $('thumbs').innerHTML = items.map((it) => `<button class="thumb${it === selected ? ' sel' : ''}" data-id="${it.id}" title="${esc(it.name)}">
+    <img src="${esc(it.src)}" alt="${esc(it.name)}" loading="lazy">${it.own ? '<span class="tag">yours</span>' : ''}</button>`).join('');
+  const own = items.filter((i) => i.own).length;
+  $('count').textContent = own ? `${items.length - own} samples + ${own} yours` : `${items.length} samples`;
+}
+$('thumbs').addEventListener('click', (e) => {
+  const b = e.target.closest('.thumb'); if (!b) return;
+  select(items.find((i) => i.id === b.dataset.id));
+});
+function addFiles(files) {
+  let first = null;
+  for (const f of files) {
+    if (!f.type.startsWith('image/')) continue;
+    const it = addItem(URL.createObjectURL(f), f.name || 'pasted image', true);
+    first = first || it;
+  }
+  if (first) { renderThumbs(); select(first); }
+}
+$('addBtn').onclick = () => $('file').click();
+$('file').onchange = () => { addFiles($('file').files); $('file').value = ''; };
+let dragDepth = 0;
+addEventListener('dragenter', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { dragDepth++; document.body.classList.add('dragging'); } });
+addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragging'); } });
+addEventListener('dragover', (e) => e.preventDefault());
+addEventListener('drop', (e) => { e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragging'); addFiles(e.dataTransfer.files); });
+addEventListener('paste', (e) => {
+  const files = [...(e.clipboardData?.items || [])].filter((i) => i.kind === 'file').map((i) => i.getAsFile()).filter(Boolean);
+  if (files.length) addFiles(files);
+});
+
+// ---------- classification ----------
+const cache = new Map();   // `${model}|${item}` -> result
+let ticket = 0;
+async function classify(it) {
+  await loadModel();
+  const key = loadedKey + '|' + it.id;
+  if (cache.has(key)) return cache.get(key);
+  const image = await T.RawImage.read(it.src);
+  const t0 = performance.now();
+  const inputs = await proc(image);
+  const out = await net(inputs);
+  const ms = performance.now() - t0;
+  const z = Array.from(out.logits.data, Number);
+  const mx = Math.max(...z);
+  const e = z.map((x) => Math.exp(x - mx)), s = e.reduce((a, b) => a + b, 0);
+  const p = e.map((x) => x / s);
+  const top = p.map((v, i) => [v, i]).sort((a, b) => b[0] - a[0]).slice(0, 10);
+  const pv = inputs.pixel_values;
+  const res = { top, n: p.length, ms, seen: { data: Float32Array.from(pv.data), dims: pv.dims.slice() }, w: image.width, h: image.height };
+  cache.set(key, res);
+  return res;
+}
+
+async function select(it) {
+  selected = it; renderThumbs();
+  $('photo').src = it.src; $('photo').alt = it.name;
+  const my = ++ticket;
+  $('verdict').innerHTML = '<small>Looking…</small>';
+  try {
+    const r = await classify(it);
+    if (my !== ticket) return;
+    render(r);
+  } catch (e) {
+    if (my !== ticket) return;
+    console.error(e);
+    $('verdict').innerHTML = '';
+    $('rows').innerHTML = `<div class="err">${esc(String(e?.message || e))}</div>`;
+    setStatus('Error');
+  }
+}
+
+function splitLabel(l) {
+  const parts = l.split(',').map((s) => s.trim()).filter(Boolean);
+  return { main: parts[0] || l, also: parts.slice(1).join(', ') };
+}
+function render(r) {
+  const { main } = splitLabel(labels[r.top[0][1]]);
+  const p0 = r.top[0][0];
+  const conf = p0 >= 0.8 ? 'quite sure' : p0 >= 0.5 ? 'fairly sure' : p0 >= 0.2 ? 'not very sure' : 'just guessing';
+  $('verdict').innerHTML = `${esc(main)}<small>Best guess, ${fmtPct(p0)} — the network is ${conf}.</small>`;
+  let rest = 1;
+  let html = r.top.map(([p, i], k) => {
+    rest -= p;
+    const { main, also } = splitLabel(labels[i]);
+    return `<div class="row${k === 0 ? ' first' : ''}"><span class="rk">${k + 1}</span>
+      <span class="lab" title="${esc(labels[i])}">${esc(main)}${also ? `<small>${esc(also)}</small>` : ''}</span><span class="pct">${fmtPct(p)}</span>
+      <span></span><span class="bar"><i style="width:${(p * 100).toFixed(2)}%"></i></span></div>`;
+  }).join('');
+  html += `<div class="row other"><span class="rk"></span><span class="lab">all ${(r.n - r.top.length).toLocaleString()} other categories</span><span class="pct">${fmtPct(Math.max(0, rest))}</span>
+    <span></span><span class="bar"><i style="width:${(Math.max(0, rest) * 100).toFixed(2)}%"></i></span></div>`;
+  $('rows').innerHTML = html;
+  $('timing').textContent = `${Math.round(r.ms)} ms`;
+  drawSeen(r.seen);
+}
+
+// Undo the processor's normalization to show the network's input as a picture.
+function drawSeen({ data, dims }) {
+  const [, C, H, W] = dims, cv = $('seen');
+  cv.width = W; cv.height = H;
+  $('seenSize').textContent = `${W} × ${H}`;
+  const ip = proc.image_processor ?? proc;
+  const mean = [].concat(ip.image_mean ?? ip.config?.image_mean ?? [0, 0, 0]);
+  const std = [].concat(ip.image_std ?? ip.config?.image_std ?? [1, 1, 1]);
+  const ctx = cv.getContext('2d'), img = ctx.createImageData(W, H), plane = H * W;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const o = y * W + x;
+    for (let c = 0; c < 3; c++) {
+      const v = data[(C === 1 ? 0 : c) * plane + o] * (std[c] ?? std[0]) + (mean[c] ?? mean[0]);
+      img.data[o * 4 + c] = Math.max(0, Math.min(255, Math.round(v * 255)));
+    }
+    img.data[o * 4 + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+// ---------- category list ----------
+function renderCats() {
+  const f = $('catFilter').value.trim().toLowerCase();
+  const list = labels.map((l, i) => [l, i]).filter(([l]) => !f || l.toLowerCase().includes(f));
+  $('catList').innerHTML = list.map(([l]) => `<div>${esc(l)}</div>`).join('') || '<div>No matches.</div>';
+}
+$('catFilter').addEventListener('input', renderCats);
+
+$('model').onchange = () => { if (selected) select(selected); else loadModel().catch((e) => setStatus('Error: ' + e.message)); };
+renderThumbs();
+setStatus('Choose a picture (the network downloads once, then the browser caches it)');
+select(items[0]);
+window.__X = { items, get selected() { return selected; }, classify, select, get labels() { return labels; } };
+</script>
+</body>
+</html>

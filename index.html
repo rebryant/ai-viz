@@ -41,7 +41,7 @@ footer .credit { color: var(--ink); font-size: 14px; margin-bottom: 10px; }
 <body>
 <main>
   <h1>How Language Models Work</h1>
-  <p class="lead">Three interactive visualizations. Everything runs in your browser — nothing you type is sent anywhere.</p>
+  <p class="lead">Four interactive visualizations. Everything runs in your browser — nothing you type is sent anywhere.</p>
 
   <div class="grid">
     <a class="card" href="apps/storyteller.html">
@@ -55,7 +55,7 @@ footer .credit { color: var(--ink); font-size: 14px; margin-bottom: 10px; }
       <span class="num">1 · Generating text</span>
       <h2>StoryTeller</h2>
       <p>Watch a model write a story one token at a time: at each step it ranks the likely next tokens, then draws one at random, weighted by probability.</p>
-      <p class="what">Downloads a small model on first use (16 MB; larger ones optional).</p>
+      <p class="what">Downloads a small model on first use (61 MB; larger ones optional).</p>
       <span class="go">Open StoryTeller →</span>
     </a>
 
@@ -83,16 +83,33 @@ footer .credit { color: var(--ink); font-size: 14px; margin-bottom: 10px; }
       </svg>
       <span class="num">3 · Attention</span>
       <h2>Context</h2>
-      <p>The same word means different things in different sentences. Step through BERT’s 12 layers and watch attention pull the word’s vector apart.</p>
+      <p>The same word means different things in different sentences. See how attention reshapes the word’s vector in each one, and which words it ends up closest to.</p>
       <p class="what">Downloads BERT on first use (440 MB) — best on a laptop or desktop.</p>
       <span class="go">Open Context →</span>
+    </a>
+
+    <a class="card" href="apps/classifier.html">
+      <svg viewBox="0 0 300 120" aria-hidden="true">
+        <rect x="14" y="16" width="88" height="88" rx="8" fill="var(--core)"/>
+        <circle cx="44" cy="50" r="13" fill="var(--neg)"/><path d="M14 92 L46 64 L66 80 L84 66 L102 86 L102 96 Q102 104 94 104 L22 104 Q14 104 14 96 Z" fill="var(--att)" opacity=".75"/>
+        <path d="M112 60 L130 60" stroke="var(--muted)" stroke-width="2.5"/><path d="M126 54 L134 60 L126 66" fill="none" stroke="var(--muted)" stroke-width="2.5"/>
+        <rect x="146" y="20" width="140" height="13" rx="3" fill="var(--pos)"/>
+        <rect x="146" y="42" width="78" height="13" rx="3" fill="var(--pos)" opacity=".75"/>
+        <rect x="146" y="64" width="40" height="13" rx="3" fill="var(--pos)" opacity=".55"/>
+        <rect x="146" y="86" width="20" height="13" rx="3" fill="var(--pos)" opacity=".4"/>
+      </svg>
+      <span class="num">4 · Seeing</span>
+      <h2>Classifier</h2>
+      <p>Show a neural network a picture and see its ten best guesses out of the 1,000 categories it knows, plus the tiny square image it actually looks at.</p>
+      <p class="what">Downloads a 29 MB network on first use. Your own pictures never leave your computer.</p>
+      <span class="go">Open Classifier →</span>
     </a>
   </div>
 
   <footer>
     <p class="credit">Created by <a href="https://www.cs.cmu.edu/~bryant">Randal E. Bryant</a> with help from <a href="https://www.anthropic.com/claude">Claude</a>.</p>
     <p>Models load from Hugging Face; the browser caches them after the first visit.</p>
-    <p>Word vectors: GloVe (Pennington, Socher &amp; Manning, 2014). Models: llama2.c-stories15M, GPT-2, SmolLM-135M, BERT-base-uncased.</p>
+    <p>Word vectors: GloVe (Pennington, Socher &amp; Manning, 2014). Models: llama2.c-stories15M, GPT-2, SmolLM-135M, BERT-base-uncased, ConvNeXt-Tiny, ViT-Base. Sample pictures from the transformers.js documentation.</p>
   </footer>
 </main>
 <script>
