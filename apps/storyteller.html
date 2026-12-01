@@ -18,7 +18,14 @@
       ?model=<hf-repo-id>&dtype=<q8|uint8|int8|fp32|...>   preselect a model
       ?local=<path/>        load models from a local directory (offline use); the model must be at
                             <path>/<repo-id>/ with config.json, tokenizer files and onnx/model_<dtype>.onnx
-      ?prompt=...&k=5&temp=1&seed=12345
+      ?prompt=...&k=5&temp=0.8&seed=12345
+      ?mode=topk|full|greedy&rep=1.1   sampling mode and repetition penalty
+      ?device=webgpu|wasm   override where the model runs (default: GPU for presets marked as GPU, else CPU)
+      ?chat=1               treat a custom model as a chat (instruction-tuned) model
+
+  Chat presets wrap the prompt in the model's chat template (system + user message) and show
+  only the user's request in the story panel.
+  Every model may end the story by choosing its end token (TinyStories models: <s>, the start of a new story).
 -->
 <style>
 :root {
@@ -159,7 +166,7 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-
   <label class="field"><span>Prompt</span><input id="prompt" type="text" value="Once upon a time, a lazy frog jumped on top of a big rock."></label>
   <label class="field"><span>Model</span><select id="model"></select></label>
   <label class="field"><span>Top K <output id="kOut">8</output></span><input id="k" type="range" min="1" max="10" value="8"></label>
-  <label class="field"><span>Temperature <output id="tOut">1.0</output></span><input id="temp" type="range" min="0.1" max="2.0" step="0.05" value="1"></label>
+  <label class="field"><span>Temperature <output id="tOut">0.80</output></span><input id="temp" type="range" min="0.1" max="2.0" step="0.05" value="0.8"></label>
   <label class="field"><span>Seed</span><input id="seed" type="number" value="12345" min="0" step="1" style="width:100px" title="Random seed: the same seed, prompt and settings give the same story"></label>
   <label class="field"><span>Speed <output id="speedOut"></output></span><input id="speed" type="range" min="1" max="10" step="1" value="4" title="How fast Step and Play go: spinning the pointer plus the pause between tokens"></label>
   <div class="btns">
@@ -179,6 +186,7 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-
         <option value="full">the full vocabulary</option>
         <option value="greedy">always the most likely (greedy)</option>
       </select></label>
+    <label class="field"><span>Repetition penalty <output id="repOut">off</output></span><input id="rep" type="range" min="1" max="1.5" step="0.05" value="1" title="1 = off. Higher values make tokens already in the story less likely, which stops loops."></label>
     <label class="field"><span>Max new tokens</span><input id="maxTok" type="number" value="120" min="1"></label>
     <label class="field"><span>Story text size <output id="sizeOut">26px</output></span><input id="size" type="range" min="16" max="48" value="26"></label>
     <label class="check"><input id="twoStep" type="checkbox"> Pause after showing candidates (press Step again to pick)</label>
@@ -214,12 +222,21 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-
 <script type="module">
 const TJS_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2';
 
+// dtype: weights to load. gpu: run on WebGPU when the browser has it (wasmDtype is the CPU fallback).
+// chat: instruction-tuned model; the prompt is wrapped in its chat template. maxTok: default token limit.
+// bosEnds: the model was trained on stories that each start with <s> and have no end token, so it
+// signals the end of a story by predicting <s> (as Karpathy's llama2.c sampler assumes).
 const PRESETS = [
-  { label: 'TinyStories Llama · 15M params · 61 MB', id: 'Xenova/llama2.c-stories15M', dtype: 'fp32' },
-  { label: 'GPT-2 small · 124M params · 281 MB',      id: 'Xenova/gpt2',                dtype: 'uint8' },
-  { label: 'SmolLM · 135M params · 136 MB',           id: 'HuggingFaceTB/SmolLM-135M',  dtype: 'q8' },
+  { label: 'TinyStories Llama · 15M params · 61 MB',   id: 'Xenova/llama2.c-stories15M',  dtype: 'fp32', maxTok: 120, bosEnds: true },
+  { label: 'TinyStories Llama · 110M params · 110 MB', id: 'Xenova/llama2.c-stories110M', dtype: 'q8',   maxTok: 250, bosEnds: true },
+  { label: 'SmolLM2 Instruct · 360M params · 273 MB · GPU', id: 'HuggingFaceTB/SmolLM2-360M-Instruct', dtype: 'q4f16', wasmDtype: 'q8',
+    gpu: true, chat: true, maxTok: 400, prompt: 'Write a short story about a lazy frog who jumps on top of a big rock.' },
+  { label: 'SmolLM · 135M params · 136 MB',            id: 'HuggingFaceTB/SmolLM-135M',   dtype: 'q8',   maxTok: 120 },
   { label: 'Custom…', id: '', dtype: '' },
 ];
+const DEFAULT_PRESET = 1;   // TinyStories 110M
+const STORY_PROMPT = 'Once upon a time, a lazy frog jumped on top of a big rock.';
+const SYSTEM_PROMPT = 'You are a gifted storyteller. Write vivid, coherent short stories with a clear beginning, middle and end.';
 const MAX_K = 10;
 
 // ---------- small helpers ----------
@@ -250,7 +267,7 @@ function rngNext(st) {
 // ---------- state ----------
 let T = null;               // transformers.js module
 let tok = null, model = null, loadedKey = '';
-let eosIds = new Set(), maxCtx = Infinity;
+let eosIds = new Set(), maxCtx = Infinity, curChat = false, curDevice = 'wasm';
 const S = {
   ids: [],                  // full token sequence (prompt + generated)
   promptLen: 0,
@@ -266,13 +283,27 @@ const S = {
 // ---------- UI wiring ----------
 const modelSel = $('model');
 PRESETS.forEach((p, i) => modelSel.add(new Option(p.label, String(i))));
+modelSel.value = String(DEFAULT_PRESET);
 const qModel = params.get('model');
 if (qModel) {
   const i = PRESETS.findIndex((p) => p.id === qModel);
   if (i >= 0) modelSel.value = String(i);
   else { modelSel.value = String(PRESETS.length - 1); $('customId').value = qModel; $('customDtype').value = params.get('dtype') || 'q8'; }
 }
+// The prompt box keeps two prompts: an opening line for story models and a request for chat models.
+// Switching between the two kinds of model saves the current prompt and brings back the other one,
+// so edits to either are kept. The token limit follows the model.
+const savedPrompt = { story: STORY_PROMPT, chat: PRESETS.find((p) => p.chat).prompt };
+let promptKind = 'story';   // the prompt box starts out holding the story prompt
+function applyPresetDefaults() {
+  const p = currentPreset(), kind = currentModelSpec().chat ? 'chat' : 'story';
+  if (p.maxTok) $('maxTok').value = p.maxTok;
+  if (kind !== promptKind) { savedPrompt[promptKind] = $('prompt').value; $('prompt').value = savedPrompt[kind]; promptKind = kind; }
+}
+applyPresetDefaults();
 if (params.get('prompt')) $('prompt').value = params.get('prompt');
+if (params.get('mode')) $('mode').value = params.get('mode');
+if (params.get('rep')) $('rep').value = params.get('rep');
 if (params.get('k')) $('k').value = params.get('k');
 if (params.get('temp')) $('temp').value = params.get('temp');
 if (params.get('seed')) $('seed').value = params.get('seed');
@@ -294,15 +325,19 @@ function syncLabels() {
   $('sizeOut').textContent = $('size').value + 'px';
   document.documentElement.style.setProperty('--story-size', $('size').value + 'px');
   $('customWrap').style.display = currentPreset().id === '' ? '' : 'none';
+  $('repOut').textContent = Number($('rep').value) > 1 ? Number($('rep').value).toFixed(2) : 'off';
 }
 function currentPreset() { return PRESETS[Number(modelSel.value)]; }
 function currentModelSpec() {
   const p = currentPreset();
-  if (p.id) return { id: p.id, dtype: p.dtype };
-  return { id: $('customId').value.trim(), dtype: $('customDtype').value.trim() || 'q8' };
+  if (p.id) return p;
+  return { id: $('customId').value.trim(), dtype: $('customDtype').value.trim() || 'q8', chat: params.get('chat') === '1' };
 }
-for (const id of ['k', 'temp', 'speed', 'size', 'mode']) $(id).addEventListener('input', () => { syncLabels(); if (id === 'k' || id === 'temp' || id === 'mode') refreshLive(); });
-modelSel.addEventListener('change', syncLabels);
+for (const id of ['k', 'temp', 'speed', 'size', 'mode', 'rep']) $(id).addEventListener('input', () => { syncLabels(); if (['k', 'temp', 'mode', 'rep'].includes(id)) refreshLive(); });
+modelSel.addEventListener('change', () => {
+  applyPresetDefaults(); syncLabels();
+  if (S.phase !== 'off') setStatus('Model changed: press Start to begin a new story with it');
+});
 $('theme').addEventListener('change', () => {
   const v = $('theme').value;
   if (v) document.documentElement.setAttribute('data-theme', v); else document.documentElement.removeAttribute('data-theme');
@@ -324,10 +359,20 @@ function setButtons() {
 }
 
 // ---------- model ----------
+// WebGPU when the preset asks for it (or ?device=webgpu) and the browser has a usable GPU; otherwise CPU (wasm).
+let gpuOK = null;
+async function hasWebGPU() {
+  if (gpuOK == null) { try { gpuOK = !!(navigator.gpu && await navigator.gpu.requestAdapter()); } catch { gpuOK = false; } }
+  return gpuOK;
+}
 async function loadModel() {
   const spec = currentModelSpec();
   if (!spec.id) throw new Error('Enter a model repo id under “More settings”.');
-  const key = spec.id + '|' + spec.dtype;
+  const want = params.get('device') || (spec.gpu ? 'webgpu' : 'wasm');
+  const device = want === 'webgpu' && await hasWebGPU() ? 'webgpu' : 'wasm';
+  const dtype = device === 'webgpu' ? spec.dtype : (spec.wasmDtype || spec.dtype);
+  const key = spec.id + '|' + dtype + '|' + device;
+  curChat = !!spec.chat;
   if (key === loadedKey) return;
   if (!T) {
     setStatus('Loading transformers.js…');
@@ -347,14 +392,19 @@ async function loadModel() {
   };
   setStatus(`Loading ${spec.id}…`, 0);
   tok = await T.AutoTokenizer.from_pretrained(spec.id, { progress_callback });
-  model = await T.AutoModelForCausalLM.from_pretrained(spec.id, { dtype: spec.dtype, device: 'wasm', progress_callback });
+  model = await T.AutoModelForCausalLM.from_pretrained(spec.id, { dtype, device, progress_callback });
+  curDevice = device;
   const cfg = model.config;
-  const eos = cfg.eos_token_id ?? tok.eos_token_id;
-  eosIds = new Set([].concat(eos ?? []).map(Number));
+  // Chat models end a reply with their own end-of-turn token, so take both the config's and the tokenizer's EOS.
+  // Tokens that end the story: the config's and tokenizer's end tokens (a chat model's end-of-turn token),
+  // plus <s> for models that mark story boundaries only with it.
+  const ends = [].concat(cfg.eos_token_id ?? [], tok.eos_token_id ?? []);
+  if (spec.bosEnds) ends.push(cfg.bos_token_id ?? tok.bos_token_id ?? 1);
+  eosIds = new Set(ends.map(Number).filter((x) => Number.isFinite(x)));
   specialIds = new Set((tok.all_special_ids ?? []).map(Number));
   maxCtx = cfg.max_position_embeddings ?? cfg.n_positions ?? cfg.n_ctx ?? Infinity;
   loadedKey = key;
-  setStatus(`${spec.id} · ${spec.dtype} · vocab ${Number(cfg.vocab_size).toLocaleString()} · context ${maxCtx}`);
+  setStatus(`${spec.id} · ${dtype} · ${device === 'webgpu' ? 'GPU' : 'CPU'} · vocab ${Number(cfg.vocab_size).toLocaleString()} · context ${maxCtx}`);
 }
 
 // Run the model and return logits for the next position (float32).
@@ -413,6 +463,7 @@ function pieceText(ctxIds, id) {
 let specialIds = new Set();
 function isSpecial(id) { return eosIds.has(id) || specialIds.has(id); }
 function tokenLabel(ctxIds, id) {
+  if (eosIds.has(id)) return { text: '', label: '⟨end of story⟩', special: true };
   if (isSpecial(id)) return { text: '', label: `⟨${tok.decode([id], { skip_special_tokens: false }) || 'special ' + id}⟩`, special: true };
   const text = pieceText(ctxIds, id);
   return { text, label: null, special: false };
@@ -435,6 +486,14 @@ function distribution(logits, K, temp) {
   return { p, top, mass, V };
 }
 
+// Repetition penalty (as in CTRL / Hugging Face): make tokens already generated less likely.
+function penalized(logits, ids, pen) {
+  if (!(pen > 1)) return logits;
+  const out = Float32Array.from(logits);
+  for (const id of new Set(ids)) { const v = out[id]; if (v > -Infinity) out[id] = v > 0 ? v / pen : v * pen; }
+  return out;
+}
+
 // ---------- rendering ----------
 function colorVar(i) { return `var(--c${i % 10})`; }
 function surpriseBg(pFull) {
@@ -445,8 +504,9 @@ function surpriseBg(pFull) {
 function renderStory() {
   const el = $('story');
   if (S.phase === 'off') return;
-  const promptText = tok.decode(S.ids.slice(0, S.promptLen), { skip_special_tokens: true });
-  let html = `<span class="p">${esc(promptText)}</span>`;
+  let html;
+  if (curChat) html = `<span class="p">Request: ${esc(S.promptText)}</span>\n\n`;
+  else html = `<span class="p">${esc(tok.decode(S.ids.slice(0, S.promptLen), { skip_special_tokens: true }))}</span>`;
   S.gen.forEach((g, i) => {
     const cls = 't' + (i === S.view ? ' sel' : '') + (i === S.gen.length - 1 && S.view === -1 ? ' new' : '');
     if (g.label) html += ` <span class="end ${cls}" data-i="${i}">${esc(g.label)}</span>`;
@@ -511,9 +571,10 @@ function hotSeg(x) {
 }
 
 function ctxSnippet(ids, upto) {
-  const tail = ids.slice(Math.max(0, upto - 24), upto);
-  const s = tok.decode(tail, { skip_special_tokens: true });
-  return `<span class="mono" style="font-size:12px">after:</span> …${esc(s.slice(-90))}<b>▮</b>`;
+  let from = Math.max(0, upto - 24), pre = '…';
+  if (curChat && from <= S.promptLen) { from = S.promptLen; pre = '⟨request⟩ '; }   // hide the chat template
+  const s = tok.decode(ids.slice(from, upto), { skip_special_tokens: true });
+  return `<span class="mono" style="font-size:12px">after:</span> ${esc(pre)}${esc(s.slice(-90))}<b>▮</b>`;
 }
 
 // Build candidate display data from a distribution.
@@ -527,7 +588,8 @@ let liveDist = null, liveData = null;
 function refreshLive() {
   if (S.view !== -1 || !S.logits || S.phase === 'picking' || S.done) return;
   const K = Number($('k').value), temp = Number($('temp').value), mode = $('mode').value;
-  liveDist = distribution(S.logits, mode === 'greedy' ? Math.max(K, 1) : K, temp);
+  const logits = penalized(S.logits, S.ids.slice(S.promptLen), Number($('rep').value));
+  liveDist = distribution(logits, mode === 'greedy' ? Math.max(K, 1) : K, temp);
   liveData = candData(liveDist, S.ids, mode);
   renderCandidates(liveData, ctxSnippet(S.ids, S.ids.length));
   $('distTitle').firstChild.textContent = `Step ${S.gen.length + 1} · next-token candidates `;
@@ -539,9 +601,10 @@ async function computeNext() {
   S.busy = true; setButtons();
   try {
     S.logits = await forward(S.ids);
-    // Never offer end-of-text or other special tokens (<s>, <unk>, ...): give them probability 0,
-    // so the softmax spreads over ordinary text tokens only.
-    for (const id of new Set([...eosIds, ...specialIds])) if (id >= 0 && id < S.logits.length) S.logits[id] = -Infinity;
+    // Never offer other special tokens (<unk>, chat markers, ...): give them probability 0, so the softmax spreads over
+    // ordinary text tokens and the end-of-story token, so the model can decide when the story is done.
+    const ban = new Set([...specialIds].filter((id) => !eosIds.has(id)));
+    for (const id of ban) if (id >= 0 && id < S.logits.length) S.logits[id] = -Infinity;
   }
   finally { S.busy = false; }
   S.phase = 'shown';
@@ -609,7 +672,7 @@ async function pick(forcedK = null) {
     : `r = <span class="r mono">${r.toFixed(3)}</span> → picks ${shown}${extra ? ` — from the long tail (rank ${extra.rank.toLocaleString()})` : ''}`;
   S.gen.push(g); S.ids.push(id);
   S.stop = eosIds.has(id) ? 'eos' : S.ids.length >= maxCtx ? 'ctx' : S.gen.length >= tokenLimit() ? 'limit' : null;
-  if (S.stop === 'eos') S.gen[S.gen.length - 1].label = '⟨end of text⟩';
+  if (S.stop === 'eos') S.gen[S.gen.length - 1].label = '⟨end of story⟩';
   S.done = S.stop != null;
   S.phase = S.done ? 'done' : 'ready';
   if (S.done) {
@@ -623,7 +686,7 @@ async function pick(forcedK = null) {
 // ---------- stopping ----------
 function tokenLimit() { return (Number($('maxTok').value) || 120) + (S.bonus || 0); }
 function stopMessage() {
-  const msg = S.stop === 'eos' ? 'The model ended the story: it chose the end-of-text token. (Undo to take it back and draw again.)'
+  const msg = S.stop === 'eos' ? 'The model ended the story: it chose the end-of-story token. (Undo to take it back and draw again.)'
     : S.stop === 'ctx' ? `Stopped: the story has filled the model’s ${maxCtx}-token context window.`
     : `Stopped: reached the limit of ${tokenLimit()} new tokens (change it under “More settings → Max new tokens”).`;
   const btn = S.stop === 'limit' ? `<button id="contBtn">Continue for ${Number($('maxTok').value) || 120} more</button>` : '';
@@ -673,7 +736,13 @@ async function start() {
     S.busy = true; setButtons();
     await loadModel();
     let prompt = $('prompt').value.replace(/[ \t]+$/, '');
-    const enc = tok(prompt);
+    let enc;
+    if (curChat) {
+      const msgs = [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }];
+      const text = tok.apply_chat_template(msgs, { tokenize: false, add_generation_prompt: true });
+      enc = tok(text, { add_special_tokens: false });
+    } else enc = tok(prompt);
+    S.promptText = prompt;
     S.ids = Array.from(enc.input_ids.data, Number);
     S.promptLen = S.ids.length; S.gen = []; S.done = false; S.stop = null; S.bonus = 0; S.view = -1;
     S.rng = { s: (Number($('seed').value) >>> 0) || 0 };
