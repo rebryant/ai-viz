@@ -25,7 +25,7 @@ How it works:
        - Feed-forward layers uses computational elements inspired by how the neurons in your brain operate
        - The attention computation provides focus and contextual meaning to the existing tokens
          - See the Context demo for more insights on the attention computation
-   * As the demo shows, the selected next token is chosen with some degree of randomness
+   * As the demo shows, the next token is chosen with some degree of randomness
 
 Variations:
    * You can speed up or slow down the generation with the slider labeled "Speed"
