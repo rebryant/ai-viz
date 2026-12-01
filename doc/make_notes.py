@@ -26,7 +26,7 @@ DEMOS = {   # section name in usage.txt -> (page title, demo file in apps/, numb
     "ANALOGIES": ("Analogies", "analogies.html", 2),
     "CONTEXT": ("Context", "context.html", 3),
     "CLASSIFIER": ("Classifier", "classifier.html", 4),
-    "DIFFUSION": ("Diffusion", "diffusion.html", 5),
+    "DENOISE": ("Denoise", "denoise.html", 5),
 }
 BULLET = re.compile(r"^(\s*)([*-])\s+(.*)$")
 

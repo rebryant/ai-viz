@@ -132,7 +132,7 @@ Observe:
   - It doesn't understand people very well
   - Dogs are categorized down to the level of individual breeds.
 
-DIFFUSION
+DENOISE
 
 This demo shows how images get generated from text.
 
@@ -144,11 +144,17 @@ Usage:
   - Simultaneously, you'll see the pattern on the left become more like the image
 
 What this means:
+  - The text prompt is converted into a set of 77 vectors
+    - Similar to the vector representations shown in the Analogies and Context demos
   - The pattern on the left is like a random seed, known as *noise*
-  - The image generator repeatedly feeds the pattern, along with the text, into a neural network
-    - The network predicts which part of the pattern is noise, guided by the text
+    - The image being generated has a compressed representation with around 48x fewer numbers than the pixels require
+    - The blotchy noise pattern shows how the random compressed version maps back to pixels
+  - The image generator repeatedly feeds the pattern, along with the vectors encoding text, into a *noise detector*
+    - The detector predicts which part of the pattern is noise, guided by the encoded text
     - Some of that noise is removed at each step
     - Slowly, the noise is replaced by the detailed image
+  - After each step the right panel shows what the image would be if all the predicted noise were removed at once
+    - That's the current guess of the final image
 
 Observe:
   * You'll see key elements of the image emerge first: a lighthouse, a cat, a campfire, or a horse

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-Render the frames for the Diffusion visualization (apps/diffusion.html).
+Render the frames for the Denoise visualization (apps/denoise.html).
 
 For each prompt this runs Stable Diffusion step by step and saves, for every step,
   noisy_NN.jpg  the image as it currently is (step 0 = pure random noise), and
   pred_NN.jpg   the model's guess at that step of what the finished image will be.
-It also writes manifest.json for the prompt and updates apps/diffusion/index.json, which
+It also writes manifest.json for the prompt and updates apps/denoise/index.json, which
 the web page reads.
 
 Setup (once):
@@ -13,9 +13,9 @@ Setup (once):
     pip install torch diffusers transformers accelerate pillow
 
 Use (from the repo's top folder):
-    python3 render_diffusion.py "a watercolor painting of a lighthouse at sunset"
-    python3 render_diffusion.py --seed 7 --steps 40 "an astronaut riding a horse, oil painting"
-    python3 render_diffusion.py --prompts-file prompts.txt          # one prompt per line
+    python3 render_denoise.py "a watercolor painting of a lighthouse at sunset"
+    python3 render_denoise.py --seed 7 --steps 40 "an astronaut riding a horse, oil painting"
+    python3 render_denoise.py --prompts-file prompts.txt          # one prompt per line
 
 The first run downloads the model (about 4 GB) into the Hugging Face cache.
 On Apple silicon it runs on the GPU (MPS); 30 steps take roughly half a minute to a minute.
@@ -112,7 +112,7 @@ def main():
     ap.add_argument("--model", default="stable-diffusion-v1-5/stable-diffusion-v1-5")
     ap.add_argument("--device", default="auto", help="auto, mps, cuda or cpu")
     ap.add_argument("--fp32", action="store_true", help="use 32-bit floats (slower; try this if images come out black)")
-    ap.add_argument("--out", default="apps/diffusion", help="output folder (the web page reads apps/diffusion)")
+    ap.add_argument("--out", default="apps/denoise", help="output folder (the web page reads apps/denoise)")
     args = ap.parse_args()
 
     prompts = list(args.prompts)

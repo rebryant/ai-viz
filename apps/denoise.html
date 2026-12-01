@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Diffusion</title>
+<title>Denoise</title>
 <!--
-  Diffusion — from random noise to a picture, one denoising step at a time.
+  Denoise — how diffusion models turn random noise into a picture, one denoising step at a time.
 
-  Gallery: frames pre-rendered with Stable Diffusion v1.5 by render_diffusion.py (in the repo's top folder),
-  stored under apps/diffusion/<prompt>/ and listed in apps/diffusion/index.json.
+  Gallery: frames pre-rendered with Stable Diffusion v1.5 by render_denoise.py (in the repo's top folder),
+  stored under apps/denoise/<prompt>/ and listed in apps/denoise/index.json.
   Live: runs SD-Turbo in the browser (ONNX Runtime Web on WebGPU; models from
   huggingface.co/schmuell/sd-turbo-ort-web, about 2.5 GB, downloaded once and cached).
 
@@ -94,9 +94,9 @@ figcaption span:last-child { margin-left: auto; text-transform: none; letter-spa
 </head>
 <body>
 <header>
-  <h1>Diffusion</h1>
-  <span class="sub">from random noise to a picture, one denoising step at a time</span>
-  <a class="noteslink" href="notes/diffusion.html">Usage notes</a>
+  <h1>Denoise</h1>
+  <span class="sub">how diffusion models turn random noise into a picture</span>
+  <a class="noteslink" href="notes/denoise.html">Usage notes</a>
   <span id="status"><span id="statusText"></span><span id="progress"><i></i></span></span>
 </header>
 
@@ -107,8 +107,8 @@ figcaption span:last-child { margin-left: auto; text-transform: none; letter-spa
       <div class="chips" id="chips"></div>
       <div id="galleryEmpty" style="display:none">
         <p>No pre-rendered prompts yet. In the repo’s top folder on your Mac, run for example:</p>
-        <pre class="cmd">python3 render_diffusion.py "a watercolor painting of a lighthouse at sunset"</pre>
-        <p class="hint">See the top of <code>render_diffusion.py</code> for setup. Meanwhile, try the <b>Live</b> tab.</p>
+        <pre class="cmd">python3 render_denoise.py "a watercolor painting of a lighthouse at sunset"</pre>
+        <p class="hint">See the top of <code>render_denoise.py</code> for setup. Meanwhile, try the <b>Live</b> tab.</p>
       </div>
       <div class="hint" id="galleryInfo"></div>
     </div>
@@ -242,7 +242,7 @@ $('tabLive').onclick = () => setMode('live');
 let gallerySeq = null;
 async function loadGallery() {
   let index = null;
-  try { const r = await fetch('diffusion/index.json', { cache: 'no-cache' }); if (r.ok) index = await r.json(); } catch {}
+  try { const r = await fetch('denoise/index.json', { cache: 'no-cache' }); if (r.ok) index = await r.json(); } catch {}
   const items = index?.items ?? [];
   if (!items.length) { $('galleryEmpty').style.display = ''; return; }
   $('chips').innerHTML = items.map((it, i) => `<button class="chip" data-i="${i}">${esc(it.prompt)}</button>`).join('');
@@ -252,7 +252,7 @@ async function loadGallery() {
 }
 async function openItem(it, btn) {
   [...$('chips').children].forEach((c) => c.classList.toggle('on', c === btn));
-  const base = `diffusion/${it.dir}/`;
+  const base = `denoise/${it.dir}/`;
   const m = await (await fetch(base + 'manifest.json', { cache: 'no-cache' })).json();
   const ts = m.timesteps;
   // noise left in the picture after step k (DDIM): sqrt(1 - alphaBar) at the next timestep; none at the end
@@ -276,7 +276,7 @@ let ort = null, tok = null, sess = null, liveSeq = null, generating = false;
 
 async function fetchCached(url, onProgress) {
   let cache = null;
-  try { cache = await caches.open('diffusion-models-v1'); } catch {}
+  try { cache = await caches.open('diffusion-models-v1'); } catch {}   // name kept so already-downloaded models stay cached
   if (cache) { const hit = await cache.match(url); if (hit) { onProgress(1, 1); return new Uint8Array(await hit.arrayBuffer()); } }
   const r = await fetch(url);
   if (!r.ok) throw new Error(`HTTP ${r.status} for ${url}`);

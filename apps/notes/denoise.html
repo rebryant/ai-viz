@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Diffusion — usage notes</title>
+<title>Denoise — usage notes</title>
 <!-- Generated from doc/usage.txt by doc/make_notes.py. Edit usage.txt and rerun the script rather than editing this file. -->
 <style>
 :root { --bg:#f6f4ef; --panel:#fffefb; --ink:#1e1d1b; --muted:#77726a; --line:#e3ded5; --accent:#0072B2;
@@ -39,8 +39,8 @@ footer { margin-top: 26px; font-size: 13px; color: var(--muted); }
 <main>
   <nav><a href="../../index.html">← All demos</a> · <a href="storyteller.html">StoryTeller</a> · <a href="analogies.html">Analogies</a> · <a href="context.html">Context</a> · <a href="classifier.html">Classifier</a></nav>
   <div class="kicker">Demo 5 · usage notes</div>
-  <h1>Diffusion</h1>
-  <a class="open" href="../diffusion.html">Open Diffusion →</a>
+  <h1>Denoise</h1>
+  <a class="open" href="../denoise.html">Open Denoise →</a>
   <article>
 <p>This demo shows how images get generated from text.</p>
 <h2>Usage</h2>
@@ -58,15 +58,33 @@ footer { margin-top: 26px; font-size: 13px; color: var(--muted); }
 </ul>
 <h2>What this means</h2>
 <ul>
-<li>The pattern on the left is like a random seed, known as <em>noise</em>
-</li>
-<li>The image generator repeatedly feeds the pattern, along with the text, into a neural network
+<li>The text prompt is converted into a set of 77 vectors
 <ul>
-<li>The network predicts which part of the pattern is noise, guided by the text
+<li>Similar to the vector representations shown in the Analogies and Context demos
+</li>
+</ul>
+</li>
+<li>The pattern on the left is like a random seed, known as <em>noise</em>
+<ul>
+<li>The image being generated has a compressed representation with around 48x fewer numbers than the pixels require
+</li>
+<li>The blotchy noise pattern shows how the random compressed version maps back to pixels
+</li>
+</ul>
+</li>
+<li>The image generator repeatedly feeds the pattern, along with the vectors encoding text, into a <em>noise detector</em>
+<ul>
+<li>The detector predicts which part of the pattern is noise, guided by the encoded text
 </li>
 <li>Some of that noise is removed at each step
 </li>
 <li>Slowly, the noise is replaced by the detailed image
+</li>
+</ul>
+</li>
+<li>After each step the right panel shows what the image would be if all the predicted noise were removed at once
+<ul>
+<li>That's the current guess of the final image
 </li>
 </ul>
 </li>
