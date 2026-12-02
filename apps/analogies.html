@@ -104,10 +104,17 @@ figure.result figcaption { font-style: italic; }
 
 .noteslink { font-size: 13px; padding: 3px 11px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); text-decoration: none; white-space: nowrap; }
 .noteslink:hover { border-color: var(--muted); }
+
+/* Spiky balls are always drawn on a black disc, in the dark-theme colors (Okabe-Ito sky blue / orange). */
+:root { --gbg: #000; --gpos: #56B4E9; --gneg: #E69F00; --gcore: #3d3b37; --ghl: #ecebe7; --gring: #3a3a3a; }
+
+.homelink { font-size: 13px; padding: 3px 11px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); text-decoration: none; white-space: nowrap; }
+.homelink:hover { border-color: var(--muted); }
 </style>
 </head>
 <body>
 <header>
+  <a class="homelink" href="../index.html">← All demos</a>
   <h1>Analogies</h1>
   <span class="sub">every word is a list of 100 numbers — so we can do arithmetic with meaning</span>
   <a class="noteslink" href="notes/analogies.html">Usage notes</a>
@@ -138,8 +145,8 @@ figure.result figcaption { font-style: italic; }
     <h2>The computation <span class="r" id="dimInfo">Hover over a spike to read its dimension.</span></h2>
     <div class="glyphs" id="glyphs"></div>
     <div class="legend">
-      <span><i style="background:var(--pos)"></i>positive value</span>
-      <span><i style="background:var(--neg)"></i>negative value</span>
+      <span><i style="background:var(--gpos)"></i>positive value</span>
+      <span><i style="background:var(--gneg)"></i>negative value</span>
       <span>spike length = size of the value · 100 spikes = 100 dimensions, clockwise from the top</span>
     </div>
   </section>
@@ -200,16 +207,17 @@ function glyph(v, { size = 220, core = 0.34, label = '', mini = false } = {}) {
   const R = 100, r0 = R * core, L = R - r0 - (mini ? 0 : 4);
   const sw = mini ? 2.6 : 2.2;
   let s = `<svg viewBox="-100 -100 200 200" xmlns="${SVGNS}" role="img" aria-label="${esc(label)} vector">`;
-  s += `<circle r="${r0 + L}" fill="none" stroke="var(--line)" stroke-dasharray="${mini ? '0' : '2 3'}" stroke-width="${mini ? 0 : 0.8}"/>`;
+  s += `<circle r="100" fill="var(--gbg)"/>`;   // black background
+  s += `<circle r="${r0 + L}" fill="none" stroke="var(--gring)" stroke-dasharray="${mini ? '0' : '2 3'}" stroke-width="${mini ? 0 : 0.8}"/>`;
   for (let j = 0; j < D; j++) {
     const a = (2 * Math.PI * j) / D - Math.PI / 2;
     const m = Math.min(1, Math.abs(v[j]) / FULL);
     const c = Math.cos(a), si = Math.sin(a);
     const r1 = r0 + Math.max(m * L, 0.6);
-    s += `<line data-d="${j}" x1="${(c * r0).toFixed(2)}" y1="${(si * r0).toFixed(2)}" x2="${(c * r1).toFixed(2)}" y2="${(si * r1).toFixed(2)}" stroke="${v[j] >= 0 ? 'var(--pos)' : 'var(--neg)'}" stroke-width="${sw}" stroke-linecap="round"/>`;
+    s += `<line data-d="${j}" x1="${(c * r0).toFixed(2)}" y1="${(si * r0).toFixed(2)}" x2="${(c * r1).toFixed(2)}" y2="${(si * r1).toFixed(2)}" stroke="${v[j] >= 0 ? 'var(--gpos)' : 'var(--gneg)'}" stroke-width="${sw}" stroke-linecap="round"/>`;
   }
-  s += `<circle r="${r0}" fill="var(--core)"/>`;
-  if (!mini) s += `<line class="hl" x1="0" y1="0" x2="0" y2="0" stroke="var(--hl)" stroke-width="1" stroke-dasharray="3 2" opacity="0"/>`;
+  s += `<circle r="${r0}" fill="var(--gcore)"/>`;
+  if (!mini) s += `<line class="hl" x1="0" y1="0" x2="0" y2="0" stroke="var(--ghl)" stroke-width="1" stroke-dasharray="3 2" opacity="0"/>`;
   s += `</svg>`;
   return s;
 }

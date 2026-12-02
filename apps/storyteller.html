@@ -154,10 +154,14 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-
 
 .noteslink { font-size: 13px; padding: 3px 11px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); text-decoration: none; white-space: nowrap; }
 .noteslink:hover { border-color: var(--muted); }
+
+.homelink { font-size: 13px; padding: 3px 11px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); text-decoration: none; white-space: nowrap; }
+.homelink:hover { border-color: var(--muted); }
 </style>
 </head>
 <body>
 <header>
+  <a class="homelink" href="../index.html">← All demos</a>
   <h1>StoryTeller</h1>
   <span class="sub">a language model writes one token at a time</span>
   <a class="noteslink" href="notes/storyteller.html">Usage notes</a>
@@ -170,7 +174,7 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-
   <label class="field"><span>Top K <output id="kOut">8</output></span><input id="k" type="range" min="1" max="10" value="8"></label>
   <label class="field"><span>Temperature <output id="tOut">0.80</output></span><input id="temp" type="range" min="0.1" max="2.0" step="0.05" value="0.8"></label>
   <label class="field"><span>Seed</span><input id="seed" type="number" value="12345" min="0" step="1" style="width:100px" title="Random seed: the same seed, prompt and settings give the same story"></label>
-  <label class="field"><span>Speed <output id="speedOut"></output></span><input id="speed" type="range" min="1" max="10" step="1" value="4" title="How fast Step and Play go: spinning the pointer plus the pause between tokens"></label>
+  <label class="field"><span>Speed <output id="speedOut"></output></span><input id="speed" type="range" min="1" max="10" step="1" value="8" title="How fast Step and Play go: spinning the pointer plus the pause between tokens"></label>
   <div class="btns">
     <button id="startBtn" class="primary" title="Encode the prompt and start over (R)">Start</button>
     <button id="stepBtn" disabled title="Generate one token (Space or →)">Step</button>
@@ -317,7 +321,7 @@ if (params.get('speed')) $('speed').value = params.get('speed');
 // One speed control. Each level sets the time per token during Play; that time is split between
 // a short look at the candidates, spinning the pointer, and a pause after the pick.
 const SECS_PER_TOKEN = [4, 2.5, 1.75, 1.2, 0.8, 0.5, 0.3, 0.15, 0.06, 0];   // levels 1..10
-function secsPerToken() { return SECS_PER_TOKEN[Math.min(10, Math.max(1, Number($('speed').value) || 4)) - 1]; }
+function secsPerToken() { return SECS_PER_TOKEN[Math.min(10, Math.max(1, Number($('speed').value) || 8)) - 1]; }   // default level 8 = 0.15 s/token
 const lookMs = () => 150 * secsPerToken();    // 15% of the time per token
 const spinMs = () => 500 * secsPerToken();    // 50%
 const pauseMs = () => 350 * secsPerToken();   // 35%

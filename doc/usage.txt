@@ -7,8 +7,9 @@ either a full word, a part of a word, or a grammatical symbol.
 Basic Operation:
    * Click "Start" and then "Play".
    * You'll see a story being generated one token at a time
+     - Slow it down by moving the slider labeled "SPEED" to the left.
    * On each step, it generates a set of 8 possible next tokens
-     - The number of choices can be varied with the slider "Top K"
+     - The number of choices can be varied with the slider "TOP K"
      - The set of tokens is shown on the right.
      - Each token has an associated score showing its preference
    * It then randomly chooses one, based on the preferences
@@ -22,7 +23,7 @@ Basic Operation:
        - Hit "Undo" to take back the ending and draw again
 
 Variations:
-   * You can speed up or slow down the generation with the slider labeled "Speed"
+   * You can speed up or slow down the generation with the slider labeled "SPEED"
    * You can run it one step at a time by hitting the "Step" button.  (You may need to hit "Pause" first).
    * You can back up a step with the "Undo" button, choose a different
      next token on the right, and then go forward again.
@@ -31,11 +32,11 @@ Variations:
        - When you do that, the story doesn't really go anywhere.
      - At a high temperature, all the choices become equal
        - When you do that, the story wanders more and often becomes ungrammatical.
-   * The "Seed" controls random number generation.
+   * The "SEED" controls random number generation.
      - Restart the story by hitting the "Start" button.
      - Rerunning the process with different seeds completely changes the story.
      - Even changing the seed by 1 makes a big difference.
-   * Under "More settings", "Repetition penalty" makes tokens already in the story less likely.
+   * Under "More settings", "REPETITION PENALTY" makes tokens already in the story less likely.
      - This keeps a model from repeating itself.
    * There are several models to choose from
      - The default is a model called TinyStories (110M).
@@ -143,8 +144,9 @@ What happens:
 
 Observe:
 
+  * There are 768 numbers in each vector.  That's why the spiky balls are so fuzzy.
   * It does well on CHICKEN with basic classification as a food or animal, but less so for slang.
-  * More context can help.  Try "He ate fried CHICKEN.  It was finger-licking good."
+  * More context can help.  Try "He ate fried CHICKEN with barbecue sauce" and "He checked the CHICKEN coop for fresh eggs."
   * Opposites can match: Try the examples containing SPRING. SPRING and FALL are similar concepts.
 
 
@@ -200,8 +202,8 @@ Observe:
   * Some of the images aren't very good
     - Realistic images are more challenging
     - Two dogs around a campfire
-      - The photo of the campfire started with two people.  One morphed into a dog but the other stayed human
-      - The man's limbs are messed up.
+      - The photo of the campfire started with two people.  One morphed into a (strange-looking) dog but the other stayed human
+      - The man's arms and legs are badly distorted, and his face is indistinct.
     - Horse and rider jumping over a fence
       - The railings in the fence are misaligned.
       - It looks like the horse rider started as a Native American and then partially morphed into someone with a helmet.

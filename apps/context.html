@@ -95,10 +95,17 @@ button:disabled { opacity: .5; cursor: default; }
 
 .noteslink { font-size: 13px; padding: 3px 11px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); text-decoration: none; white-space: nowrap; }
 .noteslink:hover { border-color: var(--muted); }
+
+/* Spiky balls are always drawn on a black disc, in the dark-theme colors (Okabe-Ito sky blue / orange). */
+:root { --gbg: #000; --gpos: #56B4E9; --gneg: #E69F00; --gcore: #3d3b37; --ghl: #ecebe7; --gring: #3a3a3a; }
+
+.homelink { font-size: 13px; padding: 3px 11px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); text-decoration: none; white-space: nowrap; }
+.homelink:hover { border-color: var(--muted); }
 </style>
 </head>
 <body>
 <header>
+  <a class="homelink" href="../index.html">← All demos</a>
   <h1>Context</h1>
   <span class="sub">attention lets the surrounding words change what a word means</span>
   <a class="noteslink" href="notes/context.html">Usage notes</a>
@@ -122,8 +129,8 @@ button:disabled { opacity: .5; cursor: default; }
     <h2>One word, different meanings <span class="r" id="dimInfo">Hover over a spike to compare one dimension.</span></h2>
     <div class="cards" id="cards"></div>
     <div class="legend">
-      <span><i style="background:var(--pos)"></i>positive value</span>
-      <span><i style="background:var(--neg)"></i>negative value</span>
+      <span><i style="background:var(--gpos)"></i>positive value</span>
+      <span><i style="background:var(--gneg)"></i>negative value</span>
       <span><span class="att"></span>how much the word paid attention to each other word</span>
     </div>
     <div class="note">
@@ -443,7 +450,8 @@ function glyph(v) {
   const D = v.length, FULL = 4 / Math.sqrt(D);
   const R = 100, r0 = 30, L = R - r0 - 4, sw = Math.max(0.45, Math.min(2.2, 220 / D));
   let s = `<svg class="glyph" viewBox="-100 -100 200 200" xmlns="${SVGNS}">`;
-  s += `<circle r="${r0 + L}" fill="none" stroke="var(--line)" stroke-dasharray="2 3" stroke-width="0.8"/>`;
+  s += `<circle r="100" fill="var(--gbg)"/>`;   // black background
+  s += `<circle r="${r0 + L}" fill="none" stroke="var(--gring)" stroke-dasharray="2 3" stroke-width="0.8"/>`;
   let pos = '', neg = '';
   for (let j = 0; j < D; j++) {
     const a = (2 * Math.PI * j) / D - Math.PI / 2, c = Math.cos(a), si = Math.sin(a);
@@ -451,10 +459,10 @@ function glyph(v) {
     const seg = `M${(c * r0).toFixed(1)} ${(si * r0).toFixed(1)}L${(c * r1).toFixed(1)} ${(si * r1).toFixed(1)}`;
     if (v[j] >= 0) pos += seg; else neg += seg;
   }
-  s += `<path d="${pos}" stroke="var(--pos)" stroke-width="${sw}" stroke-linecap="round" fill="none"/>`;
-  s += `<path d="${neg}" stroke="var(--neg)" stroke-width="${sw}" stroke-linecap="round" fill="none"/>`;
-  s += `<circle r="${r0}" fill="var(--core)"/>`;
-  s += `<line class="hl" x1="0" y1="0" x2="0" y2="0" stroke="var(--hl)" stroke-width="0.8" stroke-dasharray="3 2" opacity="0"/>`;
+  s += `<path d="${pos}" stroke="var(--gpos)" stroke-width="${sw}" stroke-linecap="round" fill="none"/>`;
+  s += `<path d="${neg}" stroke="var(--gneg)" stroke-width="${sw}" stroke-linecap="round" fill="none"/>`;
+  s += `<circle r="${r0}" fill="var(--gcore)"/>`;
+  s += `<line class="hl" x1="0" y1="0" x2="0" y2="0" stroke="var(--ghl)" stroke-width="0.8" stroke-dasharray="3 2" opacity="0"/>`;
   return s + '</svg>';
 }
 const sColor = (i) => `var(--s${(i % 7) + 1})`;
