@@ -18,13 +18,15 @@
       ?model=<hf-repo-id>&dtype=<q8|uint8|int8|fp32|...>   preselect a model
       ?local=<path/>        load models from a local directory (offline use); the model must be at
                             <path>/<repo-id>/ with config.json, tokenizer files and onnx/model_<dtype>.onnx
-      ?prompt=...&k=5&temp=0.8&seed=12345
+      ?prompt=<topic>&k=5&temp=0.8&seed=12345   (the topic fills the "Tell me a story about" box)
       ?mode=topk|full|greedy&rep=1.1   sampling mode and repetition penalty
       ?device=webgpu|wasm   override where the model runs (default: GPU for presets marked as GPU, else CPU)
       ?chat=1               treat a custom model as a chat (instruction-tuned) model
 
-  Chat presets wrap the prompt in the model's chat template (system + user message) and show
-  only the user's request in the story panel.
+  The "Tell me a story about" box holds a topic. Story models (TinyStories, SmolLM) start from
+  "Once upon a time, <topic>" and continue it; chat presets (SmolLM2 Instruct) get the request
+  "Write a short story about <topic>." wrapped in the model's chat template (system + user message),
+  and the story panel shows only that request.
   Every model may end the story by choosing its end token (TinyStories models: <s>, the start of a new story).
 -->
 <style>
@@ -163,7 +165,7 @@ kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-
 </header>
 
 <div class="controls">
-  <label class="field"><span>Prompt</span><input id="prompt" type="text" value="Once upon a time, a lazy frog jumped on top of a big rock."></label>
+  <label class="field"><span>Tell me a story about</span><input id="prompt" type="text" value="a lazy frog who jumped on top of a big rock"></label>
   <label class="field"><span>Model</span><select id="model"></select></label>
   <label class="field"><span>Top K <output id="kOut">8</output></span><input id="k" type="range" min="1" max="10" value="8"></label>
   <label class="field"><span>Temperature <output id="tOut">0.80</output></span><input id="temp" type="range" min="0.1" max="2.0" step="0.05" value="0.8"></label>
@@ -230,12 +232,20 @@ const PRESETS = [
   { label: 'TinyStories Llama · 15M params · 61 MB',   id: 'Xenova/llama2.c-stories15M',  dtype: 'fp32', maxTok: 120, bosEnds: true },
   { label: 'TinyStories Llama · 110M params · 110 MB', id: 'Xenova/llama2.c-stories110M', dtype: 'q8',   maxTok: 250, bosEnds: true },
   { label: 'SmolLM2 Instruct · 360M params · 273 MB · GPU', id: 'HuggingFaceTB/SmolLM2-360M-Instruct', dtype: 'q4f16', wasmDtype: 'q8',
-    gpu: true, chat: true, maxTok: 400, prompt: 'Write a short story about a lazy frog who jumps on top of a big rock.' },
+    gpu: true, chat: true, maxTok: 400 },
   { label: 'SmolLM · 135M params · 136 MB',            id: 'HuggingFaceTB/SmolLM-135M',   dtype: 'q8',   maxTok: 120 },
   { label: 'Custom…', id: '', dtype: '' },
 ];
 const DEFAULT_PRESET = 1;   // TinyStories 110M
-const STORY_PROMPT = 'Once upon a time, a lazy frog jumped on top of a big rock.';
+// One topic box for every model ("Tell me a story about ..."). Story models (TinyStories, SmolLM) continue
+// an opening line; chat models (SmolLM2 Instruct) are given a request.
+const STORY_OPENING = 'Once upon a time';
+const CHAT_REQUEST = 'Write a short story about';
+function promptFor(topic, chat) {
+  topic = topic.trim().replace(/[.!?;:,]+$/, '');
+  if (chat) return topic ? `${CHAT_REQUEST} ${topic}.` : 'Write a short story.';
+  return topic ? `${STORY_OPENING}, ${topic}` : STORY_OPENING;
+}
 const SYSTEM_PROMPT = 'You are a gifted storyteller. Write vivid, coherent short stories with a clear beginning, middle and end.';
 const MAX_K = 10;
 
@@ -290,15 +300,10 @@ if (qModel) {
   if (i >= 0) modelSel.value = String(i);
   else { modelSel.value = String(PRESETS.length - 1); $('customId').value = qModel; $('customDtype').value = params.get('dtype') || 'q8'; }
 }
-// The prompt box keeps two prompts: an opening line for story models and a request for chat models.
-// Switching between the two kinds of model saves the current prompt and brings back the other one,
-// so edits to either are kept. The token limit follows the model.
-const savedPrompt = { story: STORY_PROMPT, chat: PRESETS.find((p) => p.chat).prompt };
-let promptKind = 'story';   // the prompt box starts out holding the story prompt
+// The token limit follows the model.
 function applyPresetDefaults() {
-  const p = currentPreset(), kind = currentModelSpec().chat ? 'chat' : 'story';
+  const p = currentPreset();
   if (p.maxTok) $('maxTok').value = p.maxTok;
-  if (kind !== promptKind) { savedPrompt[promptKind] = $('prompt').value; $('prompt').value = savedPrompt[kind]; promptKind = kind; }
 }
 applyPresetDefaults();
 if (params.get('prompt')) $('prompt').value = params.get('prompt');
@@ -453,18 +458,21 @@ async function forward(ids) {
 
 // Text that token `id` adds after the given context (decoding with a little context keeps
 // leading spaces and multi-byte characters right for both byte-level BPE and SentencePiece).
+// The tokenizer refuses an empty list of tokens (it happens at the very start of a chat model's reply,
+// when nothing has been generated yet), so treat that as empty text.
+function decodeIds(ids, opts) { return ids.length ? tok.decode(ids, opts) : ''; }
 function pieceText(ctxIds, id) {
   const tail = ctxIds.slice(Math.max(0, ctxIds.length - 6)).filter((x) => !isSpecial(x));
-  const a = tok.decode(tail, { skip_special_tokens: true });
-  const b = tok.decode([...tail, id], { skip_special_tokens: true });
+  const a = decodeIds(tail, { skip_special_tokens: true });
+  const b = decodeIds([...tail, id], { skip_special_tokens: true });
   if (b.startsWith(a)) return b.slice(a.length);
-  return tok.decode([id], { skip_special_tokens: true });
+  return decodeIds([id], { skip_special_tokens: true });
 }
 let specialIds = new Set();
 function isSpecial(id) { return eosIds.has(id) || specialIds.has(id); }
 function tokenLabel(ctxIds, id) {
   if (eosIds.has(id)) return { text: '', label: '⟨end of story⟩', special: true };
-  if (isSpecial(id)) return { text: '', label: `⟨${tok.decode([id], { skip_special_tokens: false }) || 'special ' + id}⟩`, special: true };
+  if (isSpecial(id)) return { text: '', label: `⟨${decodeIds([id], { skip_special_tokens: false }) || 'special ' + id}⟩`, special: true };
   const text = pieceText(ctxIds, id);
   return { text, label: null, special: false };
 }
@@ -506,7 +514,7 @@ function renderStory() {
   if (S.phase === 'off') return;
   let html;
   if (curChat) html = `<span class="p">Request: ${esc(S.promptText)}</span>\n\n`;
-  else html = `<span class="p">${esc(tok.decode(S.ids.slice(0, S.promptLen), { skip_special_tokens: true }))}</span>`;
+  else html = `<span class="p">${esc(decodeIds(S.ids.slice(0, S.promptLen), { skip_special_tokens: true }))}</span>`;
   S.gen.forEach((g, i) => {
     const cls = 't' + (i === S.view ? ' sel' : '') + (i === S.gen.length - 1 && S.view === -1 ? ' new' : '');
     if (g.label) html += ` <span class="end ${cls}" data-i="${i}">${esc(g.label)}</span>`;
@@ -573,7 +581,7 @@ function hotSeg(x) {
 function ctxSnippet(ids, upto) {
   let from = Math.max(0, upto - 24), pre = '…';
   if (curChat && from <= S.promptLen) { from = S.promptLen; pre = '⟨request⟩ '; }   // hide the chat template
-  const s = tok.decode(ids.slice(from, upto), { skip_special_tokens: true });
+  const s = decodeIds(ids.slice(from, upto), { skip_special_tokens: true });
   return `<span class="mono" style="font-size:12px">after:</span> ${esc(pre)}${esc(s.slice(-90))}<b>▮</b>`;
 }
 
@@ -735,7 +743,7 @@ async function start() {
   try {
     S.busy = true; setButtons();
     await loadModel();
-    let prompt = $('prompt').value.replace(/[ \t]+$/, '');
+    const prompt = promptFor($('prompt').value, curChat);
     let enc;
     if (curChat) {
       const msgs = [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: prompt }];

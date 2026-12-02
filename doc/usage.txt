@@ -44,7 +44,7 @@ Variations:
        - They're effective for generating simple stories.
        - The smaller version (15M) loads faster but loses the thread of the story sooner.
      - SmolLM2 Instruct is a "chat" model, like the ones people use every day
-       - Instead of an opening line, you give it a request ("Write a short story about ...")
+       - Instead of an opening line, it gets a request ("Write a short story about ...")
        - It writes richer, longer stories.
        - It is a larger download and runs best on a computer with a GPU.
      - SmolLM is a small general-purpose model
@@ -64,6 +64,16 @@ How it works:
        - The attention computation provides focus and contextual meaning to the existing tokens
          - See the Context demo for more insights on the attention computation
    * As the demo shows, the next token is chosen with some degree of randomness
+   * The demo uses two kinds of models, and turns your topic into a different starting text for each
+     - *Story* models (TinyStories and SmolLM) simply continue whatever text they are given
+       - The demo starts them with "Once upon a time, " followed by your topic
+       - They were trained only to predict the next token of ordinary text, so they carry on from there
+     - *Chat* models (SmolLM2 Instruct) were given additional training to follow instructions
+       - The demo gives it the request "Write a short story about " followed by your topic
+       - Behind the scenes, the request is wrapped in special tokens that mark who is speaking:
+         a hidden instruction to be a good storyteller, then your request, then the start of the model's reply
+       - The model then writes its reply one token at a time, exactly like the story models
+       - Chatbots such as ChatGPT and Claude work the same way, with much larger models
 
 ANALOGIES
 
