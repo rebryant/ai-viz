@@ -24,7 +24,7 @@
       ?chat=1               treat a custom model as a chat (instruction-tuned) model
 
   The "Tell me a story about" box holds a topic. Story models (TinyStories, SmolLM) start from
-  "Once upon a time, <topic>" and continue it; chat presets (SmolLM2 Instruct) get the request
+  "This is a story about <topic>." and continue it; chat presets (SmolLM2 Instruct) get the request
   "Write a short story about <topic>." wrapped in the model's chat template (system + user message),
   and the story panel shows only that request.
   Every model may end the story by choosing its end token (TinyStories models: <s>, the start of a new story).
@@ -243,12 +243,12 @@ const PRESETS = [
 const DEFAULT_PRESET = 1;   // TinyStories 110M
 // One topic box for every model ("Tell me a story about ..."). Story models (TinyStories, SmolLM) continue
 // an opening line; chat models (SmolLM2 Instruct) are given a request.
-const STORY_OPENING = 'Once upon a time';
+const STORY_OPENING = 'This is a story about';
 const CHAT_REQUEST = 'Write a short story about';
 function promptFor(topic, chat) {
   topic = topic.trim().replace(/[.!?;:,]+$/, '');
   if (chat) return topic ? `${CHAT_REQUEST} ${topic}.` : 'Write a short story.';
-  return topic ? `${STORY_OPENING}, ${topic}` : STORY_OPENING;
+  return topic ? `${STORY_OPENING} ${topic}.` : 'Once upon a time';
 }
 const SYSTEM_PROMPT = 'You are a gifted storyteller. Write vivid, coherent short stories with a clear beginning, middle and end.';
 const MAX_K = 10;

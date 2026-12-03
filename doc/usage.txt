@@ -67,7 +67,7 @@ How it works:
    * As the demo shows, the next token is chosen with some degree of randomness
    * The demo uses two kinds of models, and turns your topic into a different starting text for each
      - *Story* models (TinyStories and SmolLM) simply continue whatever text they are given
-       - The demo starts them with "Once upon a time, " followed by your topic
+       - The demo starts them with "This is a story about " followed by your topic
        - They were trained only to predict the next token of ordinary text, so they carry on from there
      - *Chat* models (SmolLM2 Instruct) were given additional training to follow instructions
        - The demo gives it the request "Write a short story about " followed by your topic
